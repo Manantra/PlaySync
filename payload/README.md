@@ -31,5 +31,6 @@ command. It does not yet authenticate clients. Run only on a trusted LAN;
 never forward the service or ELF loader ports to the internet.
 
 The new service can coexist with the legacy protocol on port 8000.
-Restarting the console unloads it. PS5 hardware compatibility remains
-unverified until the first hardware test.
+Restarting the console unloads it. The initial payload passed a hardware test
+on firmware 11.40; compatibility with other versions is unverified.
+The pinned SDK build (v0.39) still requires a hardware test.

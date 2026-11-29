@@ -1,119 +1,69 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Modified for PlaySync on 2026-11-29.
-"""Talking to the presence payload running on the PS5."""
+"""PlaySync protocol v1."""
 import json
-import logging
-import socket
 import re
+import socket
 from dataclasses import dataclass
 
-log = logging.getLogger(__name__)
+NATIVE_PORT = 8001
+MAX_METADATA = 1024 * 1024
+TITLE_ID = re.compile(r"[A-Za-z0-9_-]{1,31}")
 
 
-# Classes
 @dataclass
 class GameState:
     title_id: str
     elapsed: int
 
 
-class ConsoleUnreachable(Exception): pass
+class ConsoleUnreachable(Exception):
+    pass
 
 
-# Functions
-def parse_game(message: list[str]) -> GameState | None:
-    if not message:
-        raise ConsoleUnreachable
-    if message[0] == "IDLE":
+def parse_state(data: dict) -> GameState | None:
+    if (not isinstance(data, dict) or type(data.get("protocol")) is not int
+            or data["protocol"] != 1 or data.get("payload") != "PlaySync"):
+        raise ConsoleUnreachable("Unexpected payload")
+    if data.get("state") == "idle":
         return None
-    elif (len(message) == 3 and message[0] == "GAME"
-          and re.fullmatch(r"[A-Za-z0-9_-]{1,31}", message[1])):
-        try:
-            elapsed = int(message[2])
-        except ValueError as exc:
-            raise ConsoleUnreachable from exc
-        if not 0 <= elapsed <= 2**31 - 1:
-            raise ConsoleUnreachable
-        return GameState(message[1], elapsed)
-    else:
-        raise ConsoleUnreachable
+    title, elapsed = data.get("title_id"), data.get("elapsed")
+    if (data.get("state") != "game" or not isinstance(title, str)
+            or not TITLE_ID.fullmatch(title) or type(elapsed) is not int
+            or not 0 <= elapsed <= 2**31 - 1):
+        raise ConsoleUnreachable("Invalid game state")
+    return GameState(title, elapsed)
 
 
-NATIVE_PORT = 8001
-LEGACY_PORT = 8000
-MAX_METADATA = 1024 * 1024
-
-
-def read_native(host: str, command: str) -> tuple[GameState | None, dict | None]:
-    with socket.create_connection((host, NATIVE_PORT), timeout=1) as sock:
-        sock.settimeout(3)
-        sock.sendall((command + "\n").encode("ascii"))
-        with sock.makefile("rb") as stream:
-            line = stream.readline(512)
-            try:
-                data = json.loads(line)
-                if (not isinstance(data, dict) or data.get("protocol") != 1
-                        or data.get("payload") != "PlaySync"):
-                    raise ValueError("Unexpected payload")
-                if data.get("state") == "idle":
-                    return None, None
-                if data.get("state") != "game":
-                    raise ValueError("Unexpected state")
-                title_id = data["title_id"]
-                elapsed = data["elapsed"]
-                if not isinstance(title_id, str) or type(elapsed) is not int:
-                    raise ValueError("Invalid game state")
-                state = parse_game(["GAME", title_id, str(elapsed)])
-                if command != "META":
-                    return state, None
-                body = stream.read(MAX_METADATA + 1)
-                if len(body) > MAX_METADATA:
-                    return state, None
-                param = json.loads(body) if body else None
-                return state, param if isinstance(param, dict) else None
-            except (ValueError, KeyError, TypeError) as exc:
-                raise ConsoleUnreachable from exc
-
-
-def fetch_state(host: str, port: int = LEGACY_PORT) -> GameState | None:
-    if port in (LEGACY_PORT, NATIVE_PORT):
-        try:
-            return read_native(host, "STATUS")[0]
-        except (OSError, ConsoleUnreachable):
-            if port == NATIVE_PORT:
-                raise ConsoleUnreachable
+def read_native(host: str, command: str, port: int | None = None) -> tuple[GameState | None, dict | None]:
     try:
-        with socket.create_connection((host, port), timeout=3) as sock:
-            with sock.makefile("r", encoding="utf-8", errors="replace") as stream:
-                return parse_game(stream.readline(256).split())
-    except OSError as exc:
-        raise ConsoleUnreachable from exc
-
-
-def fetch_param(host: str, port: int = LEGACY_PORT, expected_title: str | None = None) -> dict | None:
-    if port in (LEGACY_PORT, NATIVE_PORT):
-        try:
-            state, metadata = read_native(host, "META")
-            if expected_title and (state is None or state.title_id != expected_title):
-                return None
-            return metadata
-        except (OSError, ConsoleUnreachable):
-            if port == NATIVE_PORT:
-                raise ConsoleUnreachable
-    try:
-        with socket.create_connection((host, port), timeout=3) as sock:
-            sock.sendall(b"PARAM\n")
+        with socket.create_connection((host, NATIVE_PORT if port is None else port), timeout=2) as sock:
+            sock.settimeout(3)
+            sock.sendall((command + "\n").encode("ascii"))
             with sock.makefile("rb") as stream:
-                state = parse_game(stream.readline(256).decode("ascii").split())
-                if expected_title and (state is None or state.title_id != expected_title):
-                    return None
+                line = stream.readline(512)
+                if not line.endswith(b"\n"):
+                    raise ConsoleUnreachable("Incomplete status")
+                state = parse_state(json.loads(line))
+                if command != "META" or state is None:
+                    return state, None
                 body = stream.read(MAX_METADATA + 1)
-                if len(body) > MAX_METADATA:
-                    return None
+                if not body or len(body) > MAX_METADATA:
+                    return state, None
                 try:
                     metadata = json.loads(body)
-                    return metadata if isinstance(metadata, dict) else None
                 except ValueError:
-                    return None
-    except (OSError, UnicodeError) as exc:
+                    return state, None
+                return state, metadata if isinstance(metadata, dict) else None
+    except (OSError, ValueError) as exc:
         raise ConsoleUnreachable from exc
+
+
+def fetch_state(host: str, port: int | None = None) -> GameState | None:
+    return read_native(host, "STATUS", port)[0]
+
+
+def fetch_param(host: str, port: int | None = None, expected_title: str | None = None) -> dict | None:
+    state, metadata = read_native(host, "META", port)
+    if expected_title and (state is None or state.title_id != expected_title):
+        return None
+    return metadata

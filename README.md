@@ -15,9 +15,14 @@ PlaySync reads the current game from a compatible payload on your console. It lo
 - The Mac and PS5 on the same local network.
 - Discord's desktop app, with activity sharing enabled.
 
-The legacy client protocol was tested on PS5 firmware 11.40. Other firmware versions have not been verified. The new PlaySync payload has passed host-side tests, but has not yet been tested on a PS5. The public build does not bundle a payload binary.
+The PlaySync payload was successfully tested on PS5 firmware 11.40. Other firmware versions are unverified. The first public beta ships the Mac client; build the payload from source as described below.
 
 ## Getting started
+
+Download the beta from [Releases](https://github.com/Manantra/PlaySync/releases).
+Open the DMG and drag PlaySync to Applications. The beta is ad-hoc signed,
+not notarized. macOS may require explicit approval in Privacy & Security.
+Only approve a build you trust.
 
 1. Start a compatible presence payload on your console.
 2. Open PlaySync and allow local network access if macOS asks.
@@ -56,16 +61,26 @@ export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 make -C payload
 ```
 
-The resulting file is `payload/PlaySync.elf`. For a local build that bundles it:
+The resulting file is `payload/PlaySync.elf`. To build against the pinned
+SDK release v0.39 on macOS, install `llvm@18` via Homebrew and run:
+
+```sh
+./scripts/build-payload.sh
+```
+
+The script verifies the SDK archive against its SHA-256 digest. The pinned
+SDK build has compiled successfully but has not yet been tested on hardware.
+The earlier hardware-tested build used a locally installed SDK.
+
+For a local build that bundles a payload built with your configured SDK:
 
 ```sh
 INCLUDE_NATIVE_PAYLOAD=1 ./scripts/build.sh
 ```
 
-The public macOS build does not contain the binary. See
-[the protocol reference](payload/README.md) for details. The client still
-accepts the legacy TCP port 8000 protocol as a fallback; the integrated
-loader expects the new PlaySync payload.
+The public macOS build does not contain the ELF binary. See
+[the protocol reference](payload/README.md) for details. PlaySync 0.5 and later
+use port 8001 exclusively.
 
 ## Privacy
 

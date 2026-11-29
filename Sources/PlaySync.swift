@@ -294,6 +294,11 @@ struct MenuContent: View {
             Button("Disconnect") { session.stop() }.disabled(session.stopping)
         }
         Divider()
+        Button("Check for Updates…") {
+            if let url = URL(string: "https://github.com/Manantra/PlaySync/releases") {
+                NSWorkspace.shared.open(url)
+            }
+        }
         Button("Quit PlaySync") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }

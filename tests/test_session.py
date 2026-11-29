@@ -12,19 +12,23 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from main import PresenceClient
-from ps5 import ConsoleUnreachable, fetch_param, fetch_state, parse_game
+from ps5 import ConsoleUnreachable, fetch_param, fetch_state, parse_state
 from titles import TitleInfo
 from worker import snapshot
 
 class ConsoleHandler(socketserver.BaseRequestHandler):
     def handle(self):
+        self.request.settimeout(2)
+        command = self.request.makefile("rb").readline(64).strip()
         self.request.sendall(self.server.reply)
-        self.request.settimeout(.15)
-        try:
-            if self.request.recv(64).strip() == b"PARAM":
-                self.request.sendall(b'{"localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"Test game"}}}')
-        except TimeoutError:
-            pass
+        if command == b"META":
+            self.request.sendall(b'{"localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"Test game"}}}')
+
+def game(elapsed):
+    return (json.dumps({"protocol": 1, "payload": "PlaySync", "state": "game",
+                        "title_id": "CUSA12345", "elapsed": elapsed}) + "\n").encode()
+
+IDLE = b'{"protocol":1,"payload":"PlaySync","state":"idle"}\n'
 
 class DiscordHandler(socketserver.BaseRequestHandler):
     def handle(self):
@@ -47,15 +51,16 @@ def start(server):
 
 class SessionTests(unittest.TestCase):
     def test_invalid_console_response(self):
-        for reply in ("", "GAME", "GAME CUSA12345 bad", "GAME CUSA12345 -1", "OTHER"):
-            with self.subTest(reply=reply), self.assertRaises(ConsoleUnreachable):
-                parse_game(reply.split())
+        for value in (None, {}, {"protocol": True}, {"protocol": 1, "payload": "PlaySync", "state": "game"},
+                      {"protocol": 1, "payload": "PlaySync", "state": "game", "title_id": "CUSA12345", "elapsed": -1}):
+            with self.subTest(value=value), self.assertRaises(ConsoleUnreachable):
+                parse_state(value)
 
     def test_game_idle_disconnect_and_reconnect(self):
         with tempfile.TemporaryDirectory() as folder:
             path = str(Path(folder) / "ipc")
             with socketserver.ThreadingTCPServer(("127.0.0.1", 0), ConsoleHandler) as console, socketserver.ThreadingUnixStreamServer(path, DiscordHandler) as discord:
-                console.reply = b"GAME CUSA12345 90\n"
+                console.reply = game(90)
                 discord.messages = []
                 start(console)
                 start(discord)
@@ -76,13 +81,16 @@ class SessionTests(unittest.TestCase):
                         count = len(discord.messages)
                         client.step()
                         self.assertEqual(len(discord.messages), count)
-                        console.reply = b"IDLE\n"
+                        console.reply = game(2)
+                        client.step()
+                        self.assertAlmostEqual(client.started_at, time.time()-2, delta=3)
+                        console.reply = IDLE
                         client.step()
                         self.assertIsNone(discord.messages[-1][1]["args"]["activity"])
                         console.reply = b"broken\n"
                         client.step()
                         self.assertFalse(snapshot(client)["console"])
-                        console.reply = b"GAME CUSA12345 10\n"
+                        console.reply = game(10)
                         client.step()
                         self.assertTrue(snapshot(client)["console"])
                         client.ipc.close()

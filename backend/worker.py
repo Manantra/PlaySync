@@ -7,7 +7,7 @@ import signal
 import threading
 
 from discord_ipc import APP_ID
-from main import PresenceClient, valid_ipv4, main as cli_main
+from main import PresenceClient, valid_ipv4, main as cli_main, PAYLOAD_PORT
 
 
 def snapshot(client):
@@ -45,7 +45,7 @@ def run():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
 
-    client = PresenceClient(args.host, 8000, args.discord)
+    client = PresenceClient(args.host, PAYLOAD_PORT, args.discord)
     client.ipc.client_id = args.application_id
     try:
         while not stop.is_set():

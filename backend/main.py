@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Modified for PlaySync on 2026-11-29.
-from ps5 import fetch_state, GameState, ConsoleUnreachable, fetch_param
+from ps5 import fetch_state, GameState, ConsoleUnreachable, fetch_param, NATIVE_PORT
 from titles import TitleInfo, title_from_param, lookup_ps4_title, lookup_patch_site, find_icon_by_name
 from discord_ipc import DiscordIPC, DiscordUnavailable, APP_ID, default_discord_path
 import time
@@ -10,7 +10,7 @@ import ipaddress
 
 log = logging.getLogger(__name__)
 
-PAYLOAD_PORT = 8000  # Fixed in the PS5 payload
+PAYLOAD_PORT = NATIVE_PORT
 
 
 class PresenceClient:
@@ -19,6 +19,8 @@ class PresenceClient:
         self.port = port
         self.ipc = DiscordIPC(APP_ID, discord_path)
         self.previous_id = None
+        self.previous_elapsed = None
+        self.last_poll = None
         self.desired = None
         self.synced = False
         self.discord_down = False
@@ -92,7 +94,14 @@ class PresenceClient:
             state = fetch_state(self.host, self.port)
             current_id = state.title_id if state else None
 
-            if current_id != self.previous_id:
+            now = time.monotonic()
+            restarted = (state is not None and self.previous_elapsed is not None
+                         and self.last_poll is not None
+                         and state.elapsed + 3 < self.previous_elapsed + now - self.last_poll)
+            self.previous_elapsed = state.elapsed if state else None
+            self.last_poll = now
+
+            if current_id != self.previous_id or restarted:
                 if state is not None:
                     info = self.resolve_title(state.title_id)
                     log.info("game started: %s (%s, elapsed %ss)",
@@ -116,6 +125,8 @@ class PresenceClient:
                 self.synced = False
                 self._clear_game()
             self.previous_id = "unreachable"
+            self.previous_elapsed = None
+            self.last_poll = None
 
         # 2. Did Discord go away while nothing else changed?
         if self.synced and not self.ipc.is_alive():
