@@ -1,0 +1,8 @@
+PlaySync is distributed under GPL-3.0-or-later. See LICENSE.
+
+The Python client modules have been modified for the macOS application.
+The public distribution does not include a PlayStation payload.
+The application requires a compatible, separately obtained payload.
+
+Game metadata can be supplied by PlayStation title services,
+PROSPEROPatches and ORBISPatches. These services are not part of PlaySync.

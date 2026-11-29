@@ -1,0 +1,31 @@
+name: macOS build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+      - name: Tests
+        run: uv run python -m unittest discover -s tests -v
+      - name: Build application
+        run: ./scripts/build.sh
+      - name: Verify
+        run: |
+          codesign --verify --deep --strict dist/PlaySync.app
+          test ! -e dist/PlaySync.app/Contents/Resources/PlaySync.elf
+          ditto -c -k --keepParent dist/PlaySync.app dist/PlaySync-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlaySync-macOS
+          path: dist/PlaySync-macOS.zip

@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Local console discovery and explicit payload loading."""
+import ipaddress
+import json
+import socket
+import time
+from pathlib import Path
+
+from ps5 import fetch_state, ConsoleUnreachable
+
+DISCOVERY = b"SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00030010\n"
+
+def discover():
+    devices = {}
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.bind(("", 0))
+        sock.sendto(DISCOVERY, ("255.255.255.255", 9302))
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            sock.settimeout(max(.01, deadline - time.monotonic()))
+            try:
+                data, address = sock.recvfrom(8192)
+            except TimeoutError:
+                break
+            lines = data.decode("utf-8", errors="replace").splitlines()
+            if not lines or not lines[0].startswith("HTTP/1.1 "):
+                continue
+            fields = dict(line.split(":", 1) for line in lines[1:] if ":" in line)
+            if fields.get("host-type", "").strip() != "PS5":
+                continue
+            ip = address[0]
+            version = fields.get("system-version", "").strip()
+            if len(version) >= 4 and version[:4].isdigit():
+                version = version[:2] + "." + version[2:4]
+            devices[ip] = {"host": ip, "name": fields.get("host-name", "PlayStation 5").strip(), "firmware": version}
+    return sorted(devices.values(), key=lambda device: device["host"])
+
+def deploy(host, path):
+    address = ipaddress.IPv4Address(host)
+    if not any(address in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        raise ValueError("Payload loading is limited to private LAN addresses.")
+    try:
+        fetch_state(host)
+        return {"message": "Payload is already running."}
+    except ConsoleUnreachable:
+        pass
+    data = Path(path).read_bytes()
+    if not data.startswith(b"\x7fELF") or len(data) > 4 * 1024 * 1024:
+        raise ValueError("Invalid bundled payload.")
+    with socket.create_connection((host, 9021), timeout=4) as sock:
+        sock.settimeout(5)
+        sock.sendall(data)
+        sock.shutdown(socket.SHUT_WR)
+    for _ in range(8):
+        try:
+            fetch_state(host)
+            return {"message": "Payload is running."}
+        except ConsoleUnreachable:
+            time.sleep(1)
+    raise RuntimeError("Payload did not respond. Check the console before retrying.")
+
+def run_command(args):
+    try:
+        result = discover() if args[0] == "discover" else deploy(args[1], args[2])
+        print(json.dumps(result), flush=True)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(json.dumps({"error": str(exc)}), flush=True)
+        return 1
+    return 0

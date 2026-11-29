@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""JSON-lines interface between the menu bar app and the presence client."""
+import argparse
+import json
+import logging
+import signal
+import threading
+
+from discord_ipc import APP_ID
+from main import PresenceClient, valid_ipv4, main as cli_main
+
+
+def snapshot(client):
+    return {
+        "console": client.console_reachable,
+        "discord": client.discord_connected and client.synced,
+        "titleID": client.title_id,
+        "title": client.title.name if client.title else client.title_id,
+        "imageURL": client.title.image_url if client.title else None,
+        "startedAt": client.started_at,
+    }
+
+
+def run():
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] in ("discover", "deploy"):
+        from console_tools import run_command
+        sys.exit(run_command(sys.argv[1:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "cli":
+        del sys.argv[1]
+        cli_main()
+        return
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("host", type=valid_ipv4)
+    parser.add_argument("--interval", type=int, choices=range(2, 31), default=5)
+    parser.add_argument("--application-id", default=APP_ID)
+    parser.add_argument("--discord")
+    args = parser.parse_args()
+    if not args.application_id.isascii() or not args.application_id.isdecimal():
+        parser.error("Application ID must be numeric")
+
+    logging.basicConfig(level=logging.WARNING)
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+
+    client = PresenceClient(args.host, 8000, args.discord)
+    client.ipc.client_id = args.application_id
+    try:
+        while not stop.is_set():
+            client.step()
+            if stop.is_set():
+                break
+            print(json.dumps(snapshot(client), ensure_ascii=True), flush=True)
+            stop.wait(args.interval)
+    finally:
+        client.close()
+
+
+if __name__ == "__main__":
+    run()

@@ -1,0 +1,12 @@
+.build/
+dist/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+local-assets/
+.build-before-rename/
+.venv-before-rename/
+dist-before-rename/
+
+.build-package.log
