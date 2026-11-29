@@ -18,16 +18,17 @@ Live capture on Apple silicon with PS5 firmware 11.40. The local IP address is m
 
 ## Requirements
 
-- macOS 13 or later (Apple silicon tested).
+- macOS 13 or later (Apple silicon and Intel builds; live testing on Apple silicon).
 - A jailbroken PS5 with a compatible game-presence payload.
 - The Mac and PS5 on the same local network.
 - Discord's desktop app, with activity sharing enabled.
 
-The PlaySync payload was successfully tested on PS5 firmware 11.40. Other firmware versions are unverified. The first public beta ships the Mac client; build the payload from source as described below.
+The PlaySync payload was successfully tested on PS5 firmware 11.40. Other firmware versions are unverified. The public beta ships the Mac client; build the payload from source as described below.
 
 ## Getting started
 
 Download the beta from [Releases](https://github.com/Manantra/PlaySync/releases).
+Choose the arm64 DMG for Apple silicon or the x86_64 DMG for Intel Macs.
 Open the DMG and drag PlaySync to Applications. The beta is ad-hoc signed,
 not notarized. macOS may require explicit approval in Privacy & Security.
 Only approve a build you trust.
@@ -52,7 +53,7 @@ open dist/PlaySync.app
 
 The build uses SwiftUI for the interface and packages a Python worker into the app. It is locally ad-hoc signed, not notarized by Apple. No Python installation is needed to run the packaged app.
 
-Build on the target architecture. CI now builds both arm64 and x86_64 separately; the Intel build has not yet been tested with a real console.
+Build on the target architecture. CI builds and tests both arm64 and x86_64 separately. The Intel build has not yet been tested with a real console.
 
 ```sh
 python3 -m unittest discover -s tests -v
