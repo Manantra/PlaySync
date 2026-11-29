@@ -16,4 +16,4 @@ export PS5_PAYLOAD_SDK="$sdk"
 if [[ -z "${LLVM_CONFIG:-}" ]]; then
   export LLVM_CONFIG="$(brew --prefix llvm@18)/bin/llvm-config"
 fi
-make -B -C payload
+make -B -C payload "${1:-all}"

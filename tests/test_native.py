@@ -77,3 +77,19 @@ class NativeProtocolTests(unittest.TestCase):
             peer_file.write_text("not an IP")
             result = subprocess.run([binary], timeout=2)
             self.assertNotEqual(result.returncode, 0)
+
+    def test_timed_service_exits(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with socket.socket() as reserve:
+                reserve.bind(("127.0.0.1", 0))
+                port = reserve.getsockname()[1]
+            binary = str(Path(temp) / "timed-payload")
+            subprocess.run(["cc", "-std=c11", "-D_DARWIN_C_SOURCE", "-Wall", "-Wextra",
+                            "-Werror", f"-DPLAYSYNC_PORT={port}", "-DPLAYSYNC_TEST_SECONDS=1",
+                            f'-DPLAYSYNC_PEER_FILE="{temp}/allowed-peer"',
+                            str(ROOT / "payload/playsync.c"), str(ROOT / "tests/mock_console.c"),
+                            "-o", binary], check=True)
+            start = time.monotonic()
+            result = subprocess.run([binary], timeout=4)
+            self.assertEqual(result.returncode, 0)
+            self.assertLess(time.monotonic() - start, 4)

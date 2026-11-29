@@ -22,4 +22,25 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(UpdateChecker.newestRelease(releases, after: current, includeBeta: false)?.tag_name, "v0.6.0")
         XCTAssertNil(UpdateChecker.newestRelease(releases, after: ReleaseVersion("0.7.0")!, includeBeta: true))
     }
+
+    func testInstallerSelectionAndChecksum() throws {
+        let tag = "v0.6.1-beta"
+        func asset(_ name: String, host: String = "github.com") -> ReleaseAsset {
+            ReleaseAsset(name: name, browser_download_url: URL(string: "https://\(host)/Manantra/PlaySync/releases/download/\(tag)/\(name)")!, size: 100)
+        }
+        let arm = "PlaySync-0.6.1-arm64.dmg"
+        let intel = "PlaySync-0.6.1-x86_64.dmg"
+        let release = GitHubRelease(tag_name: tag, draft: false, prerelease: true,
+            html_url: URL(string: "https://github.com/Manantra/PlaySync/releases/tag/" + tag)!,
+            assets: [asset(arm), asset(arm + ".sha256"), asset(intel, host: "example.com"), asset(intel + ".sha256")])
+        XCTAssertEqual(release.installer(arch: "arm64")?.image.name, arm)
+        XCTAssertNil(release.installer(arch: "x86_64"))
+        let digest = String(repeating: "a", count: 64)
+        XCTAssertEqual(UpdateChecker.expectedDigest(Data((digest + "  " + arm + "\n").utf8), filename: arm), digest)
+        XCTAssertNil(UpdateChecker.expectedDigest(Data((digest + "  " + intel).utf8), filename: arm))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("abc".utf8).write(to: file)
+        XCTAssertEqual(try UpdateChecker.sha256(file), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
 }

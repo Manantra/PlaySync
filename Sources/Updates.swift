@@ -3,6 +3,7 @@ import Foundation
 import AppKit
 import SwiftUI
 import ServiceManagement
+import CryptoKit
 
 struct ReleaseVersion: Comparable {
     let numbers: [Int]
@@ -27,15 +28,45 @@ struct ReleaseVersion: Comparable {
     }
 }
 
+struct ReleaseAsset: Decodable {
+    let name: String
+    let browser_download_url: URL
+    let size: Int
+}
+
 struct GitHubRelease: Decodable {
     let tag_name: String
     let draft: Bool
     let prerelease: Bool
     let html_url: URL
+    let assets: [ReleaseAsset]
+
+    init(tag_name: String, draft: Bool, prerelease: Bool, html_url: URL, assets: [ReleaseAsset] = []) {
+        self.tag_name = tag_name
+        self.draft = draft
+        self.prerelease = prerelease
+        self.html_url = html_url
+        self.assets = assets
+    }
+
+    func installer(arch: String) -> (image: ReleaseAsset, checksum: ReleaseAsset)? {
+        guard ["arm64", "x86_64"].contains(arch),
+              let version = ReleaseVersion(tag_name), safeURL != nil else { return nil }
+        let name = "PlaySync-" + version.numbers.map(String.init).joined(separator: ".") + "-" + arch + ".dmg"
+        func valid(_ asset: ReleaseAsset, name: String, maxSize: Int) -> Bool {
+            let url = asset.browser_download_url
+            return asset.name == name && asset.size > 0 && asset.size <= maxSize &&
+                url.scheme == "https" && url.host == "github.com" && url.user == nil &&
+                url.path == "/Manantra/PlaySync/releases/download/" + tag_name + "/" + name
+        }
+        guard let image = assets.first(where: { valid($0, name: name, maxSize: 200 * 1024 * 1024) }),
+              let checksum = assets.first(where: { valid($0, name: name + ".sha256", maxSize: 4096) }) else { return nil }
+        return (image, checksum)
+    }
 
     var safeURL: URL? {
         guard html_url.scheme == "https", html_url.host == "github.com",
-              html_url.path.hasPrefix("/Manantra/PlaySync/releases/tag/") else { return nil }
+              html_url.user == nil, html_url.path == "/Manantra/PlaySync/releases/tag/" + tag_name else { return nil }
         return html_url
     }
 }
@@ -44,6 +75,9 @@ struct GitHubRelease: Decodable {
 final class UpdateChecker: ObservableObject {
     @Published private(set) var available: GitHubRelease?
     @Published private(set) var checking = false
+    @Published private(set) var downloading = false
+    @Published private(set) var downloaded: URL?
+    private var downloadedDigest: String?
     @Published private(set) var message: String?
 
     nonisolated static func newestRelease(_ releases: [GitHubRelease], after current: ReleaseVersion, includeBeta: Bool) -> GitHubRelease? {
@@ -57,10 +91,12 @@ final class UpdateChecker: ObservableObject {
     }
 
     func check() async {
-        guard !checking else { return }
+        guard !checking, !downloading else { return }
         checking = true
         message = nil
         available = nil
+        downloaded = nil
+        downloadedDigest = nil
         defer { checking = false }
 
         do {
@@ -84,6 +120,87 @@ final class UpdateChecker: ObservableObject {
         } catch {
             message = "Could not check for updates. Try again later."
         }
+    }
+
+    static var architecture: String {
+        #if arch(arm64)
+        return "arm64"
+        #elseif arch(x86_64)
+        return "x86_64"
+        #else
+        return "unsupported"
+        #endif
+    }
+
+    nonisolated static func expectedDigest(_ data: Data, filename: String) -> String? {
+        guard data.count <= 4096, let text = String(data: data, encoding: .utf8) else { return nil }
+        let fields = text.split(whereSeparator: { $0.isWhitespace })
+        guard fields.count == 2, fields[1] == filename, fields[0].count == 64,
+              fields[0].allSatisfy({ "0123456789abcdefABCDEF".contains($0) }) else { return nil }
+        return fields[0].lowercased()
+    }
+
+    nonisolated static func sha256(_ url: URL) throws -> String {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while let data = try file.read(upToCount: 256 * 1024), !data.isEmpty { hash.update(data: data) }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    func download() async {
+        guard !downloading, !checking, let release = available else { return }
+        guard let assets = release.installer(arch: Self.architecture) else {
+            openRelease()
+            return
+        }
+        downloading = true
+        downloaded = nil
+        downloadedDigest = nil
+        message = "Downloading and checking the installer…"
+        defer { downloading = false }
+
+        do {
+            let (checksum, checksumResponse) = try await URLSession.shared.data(from: assets.checksum.browser_download_url)
+            guard (checksumResponse as? HTTPURLResponse)?.statusCode == 200,
+                  let expected = Self.expectedDigest(checksum, filename: assets.image.name) else {
+                throw URLError(.cannotDecodeContentData)
+            }
+            let (temp, imageResponse) = try await URLSession.shared.download(from: assets.image.browser_download_url)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            guard (imageResponse as? HTTPURLResponse)?.statusCode == 200,
+                  let size = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size == assets.image.size,
+                  try Self.sha256(temp) == expected else {
+                throw URLError(.cannotDecodeContentData)
+            }
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = assets.image.name
+            panel.title = "Save verified PlaySync installer"
+            guard panel.runModal() == .OK, let destination = panel.url else {
+                message = "Download cancelled."
+                return
+            }
+            // A user-selected destination is used only after integrity verification.
+            try Data(contentsOf: temp, options: .mappedIfSafe).write(to: destination, options: .atomic)
+            var quarantined = destination
+            var values = URLResourceValues()
+            values.quarantineProperties = ["LSQuarantineType": "LSQuarantineTypeWebDownload", "LSQuarantineAgentName": "PlaySync", "LSQuarantineDataURL": assets.image.browser_download_url.absoluteString]
+            try quarantined.setResourceValues(values)
+            downloaded = destination
+            downloadedDigest = expected
+            message = "Installer verified. Show it in Finder to install the update."
+        } catch {
+            message = "Download or integrity check failed. No update was installed."
+        }
+    }
+
+    func openDownloaded() {
+        guard let downloaded, let downloadedDigest, (try? Self.sha256(downloaded)) == downloadedDigest else {
+            message = "Installer changed or is missing. Download it again."
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([downloaded])
     }
 
     func openRelease() {

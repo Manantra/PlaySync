@@ -40,3 +40,8 @@ The new service can coexist with the legacy protocol on port 8000.
 Restarting the console unloads it. The initial payload passed a hardware test
 on firmware 11.40; compatibility with other versions is unverified.
 The pinned SDK build (v0.39) and version 1.1 still require a hardware test.
+
+For a separate hardware smoke test, run `./scripts/build-payload.sh test-build`
+from the project root. It produces `payload/PlaySync-test.elf` on port 8002,
+which exits automatically after about 120 seconds. This is not the release
+binary. Loading any payload may still crash an incompatible console.

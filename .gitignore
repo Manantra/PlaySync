@@ -11,3 +11,4 @@ dist-before-rename/
 
 .build-package.log
 payload/PlaySync.elf
+payload/PlaySync-test.elf

@@ -22,6 +22,9 @@
 #ifndef PLAYSYNC_PEER_FILE
 #define PLAYSYNC_PEER_FILE "/data/playsync/allowed-peer"
 #endif
+#ifndef PLAYSYNC_TEST_SECONDS
+#define PLAYSYNC_TEST_SECONDS 0
+#endif
 #define TITLE_SIZE 32
 #define MAX_METADATA (1024 * 1024)
 
@@ -201,7 +204,9 @@ int main(void) {
         return 1;
     }
     struct session s = {.app = -1};
+    const time_t started = now_seconds();
     for (;;) {
+        if (PLAYSYNC_TEST_SECONDS && now_seconds() - started >= PLAYSYNC_TEST_SECONDS) break;
         sample(&s);
         struct pollfd p = {.fd = listener, .events = POLLIN};
         int ready = poll(&p, 1, 500);
@@ -220,5 +225,5 @@ int main(void) {
         close(client);
     }
     close(listener);
-    return 1;
+    return PLAYSYNC_TEST_SECONDS ? 0 : 1;
 }

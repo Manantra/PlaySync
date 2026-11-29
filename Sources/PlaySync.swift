@@ -304,10 +304,12 @@ struct MenuContent: View {
             Task { await updates.check() }
         }.disabled(updates.checking)
         if let release = updates.available {
-            Button("Download " + release.tag_name) { updates.openRelease() }
-        } else if let message = updates.message {
-            Text(message)
+            Button(updates.downloading ? "Downloading…" : "Download " + release.tag_name) {
+                Task { await updates.download() }
+            }.disabled(updates.downloading)
         }
+        if let message = updates.message { Text(message) }
+        if updates.downloaded != nil { Button("Show verified installer in Finder") { updates.openDownloaded() } }
         Button("Quit PlaySync") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }
@@ -388,10 +390,12 @@ struct ContentView: View {
                 }
                 Toggle("Automatically check for updates", isOn: $automaticUpdateChecks)
                 if let release = updates.available {
-                    Button("Download " + release.tag_name) { updates.openRelease() }
-                } else if let message = updates.message {
-                    Text(message).font(.caption).foregroundStyle(.secondary)
+                    Button(updates.downloading ? "Downloading…" : "Download " + release.tag_name) {
+                Task { await updates.download() }
+            }.disabled(updates.downloading)
                 }
+                if let message = updates.message { Text(message).font(.caption).foregroundStyle(.secondary) }
+                if updates.downloaded != nil { Button("Show verified installer in Finder") { updates.openDownloaded() } }
                 DisclosureGroup("Advanced", isExpanded: $advanced) {
                     VStack(alignment: .leading, spacing: 10) {
                         Stepper("Refresh every \(interval) seconds", value: $interval, in: 2...30)
