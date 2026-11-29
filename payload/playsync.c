@@ -19,6 +19,9 @@
 #ifndef PLAYSYNC_METADATA_ROOT
 #define PLAYSYNC_METADATA_ROOT "/user/appmeta"
 #endif
+#ifndef PLAYSYNC_PEER_FILE
+#define PLAYSYNC_PEER_FILE "/data/playsync/allowed-peer"
+#endif
 #define TITLE_SIZE 32
 #define MAX_METADATA (1024 * 1024)
 
@@ -62,11 +65,21 @@ static void sample(struct session *s) {
     }
 }
 
-static bool write_all(int fd, const void *data, size_t size) {
+static long long monotonic_ms(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return -1;
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static bool write_all(int fd, const void *data, size_t size, long long deadline) {
     const char *p = data;
     while (size) {
-        ssize_t n = send(fd, p, size, MSG_NOSIGNAL);
-        if (n < 0 && errno == EINTR) continue;
+        long long now = monotonic_ms();
+        if (now < 0 || now >= deadline) return false;
+        struct pollfd wait = {.fd = fd, .events = POLLOUT};
+        if (poll(&wait, 1, (int)(deadline - now)) <= 0) return false;
+        ssize_t n = send(fd, p, size, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
         if (n <= 0) return false;
         p += n;
         size -= (size_t)n;
@@ -74,10 +87,30 @@ static bool write_all(int fd, const void *data, size_t size) {
     return true;
 }
 
-static bool local_peer(struct sockaddr_in *peer) {
+static bool local_peer(const struct sockaddr_in *peer) {
     uint32_t ip = ntohl(peer->sin_addr.s_addr);
     return (ip >> 24) == 10 || (ip >> 20) == 0xac1 ||
            (ip >> 16) == 0xc0a8 || (ip >> 24) == 127;
+}
+
+// Optional single-peer restriction. Missing file preserves the LAN-only
+// default; malformed or unreadable configuration fails closed.
+static bool load_peer(struct in_addr *allowed, bool *restricted) {
+    *restricted = false;
+    FILE *file = fopen(PLAYSYNC_PEER_FILE, "rb");
+    if (!file) return errno == ENOENT;
+    char text[64];
+    size_t n = fread(text, 1, sizeof(text) - 1, file);
+    bool valid = !ferror(file) && feof(file);
+    fclose(file);
+    if (!valid || !n || memchr(text, 0, n)) return false;
+    while (n && (text[n - 1] == '\n' || text[n - 1] == '\r')) --n;
+    text[n] = 0;
+    if (inet_pton(AF_INET, text, allowed) != 1) return false;
+    struct sockaddr_in peer = {.sin_addr = *allowed};
+    if (!local_peer(&peer)) return false;
+    *restricted = true;
+    return true;
 }
 
 // One short request per connection. The deadline also limits slow clients.
@@ -107,10 +140,13 @@ static bool read_command(int fd, char *command, size_t capacity) {
 static void reply(int fd, struct session *s) {
     char request[64];
     if (!read_command(fd, request, sizeof(request))) return;
+    long long now = monotonic_ms();
+    if (now < 0) return;
+    long long deadline = now + 2000;
     bool metadata = !strcmp(request, "META");
     if (!metadata && strcmp(request, "STATUS")) {
         const char msg[] = "{\"protocol\":1,\"error\":\"unknown command\"}\n";
-        write_all(fd, msg, sizeof(msg) - 1);
+        write_all(fd, msg, sizeof(msg) - 1, deadline);
         return;
     }
     sample(s);
@@ -118,11 +154,11 @@ static void reply(int fd, struct session *s) {
     long elapsed = s->app < 0 ? 0 : (long)(now_seconds() - s->since);
     if (elapsed < 0) elapsed = 0;
     int count = snprintf(header, sizeof(header),
-        "{\"protocol\":1,\"payload\":\"PlaySync\",\"version\":\"1.0.0\","
+        "{\"protocol\":1,\"payload\":\"PlaySync\",\"version\":\"1.1.0\","
         "\"state\":\"%s\",\"title_id\":\"%s\",\"elapsed\":%ld}\n",
         s->app < 0 ? "idle" : "game", s->title, elapsed);
     if (count <= 0 || (size_t)count >= sizeof(header) ||
-        !write_all(fd, header, (size_t)count) || !metadata || s->app < 0) return;
+        !write_all(fd, header, (size_t)count, deadline) || !metadata || s->app < 0) return;
 
     char path[1024];
     int len = snprintf(path, sizeof(path), PLAYSYNC_METADATA_ROOT "/%s/param.json", s->title);
@@ -141,13 +177,16 @@ static void reply(int fd, struct session *s) {
     while (remaining) {
         size_t count = remaining < sizeof(chunk) ? remaining : sizeof(chunk);
         size_t n = fread(chunk, 1, count, file);
-        if (!n || !write_all(fd, chunk, n)) break;
+        if (!n || !write_all(fd, chunk, n, deadline)) break;
         remaining -= n;
     }
     fclose(file);
 }
 
 int main(void) {
+    struct in_addr allowed = {0};
+    bool restricted = false;
+    if (!load_peer(&allowed, &restricted)) return 1;
     int listener = socket(AF_INET, SOCK_STREAM, 0);
     if (listener < 0) return 1;
     int yes = 1;
@@ -172,7 +211,7 @@ int main(void) {
         socklen_t len = sizeof(peer);
         int client = accept(listener, (struct sockaddr *)&peer, &len);
         if (client < 0) continue;
-        if (local_peer(&peer)) {
+        if (local_peer(&peer) && (!restricted || peer.sin_addr.s_addr == allowed.s_addr)) {
             struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
             setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
             setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));

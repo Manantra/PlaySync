@@ -45,7 +45,18 @@ def deploy(host, path):
         return {"message": "PlaySync payload is already running."}
     except ConsoleUnreachable:
         pass
-    data = Path(path).read_bytes()
+    # Do not attempt to replace an unknown or restricted listener.
+    try:
+        with socket.create_connection((host, NATIVE_PORT), timeout=2):
+            raise RuntimeError("Port 8001 is occupied. Check the running payload or peer restriction.")
+    except ConnectionRefusedError:
+        pass
+    except TimeoutError as exc:
+        raise RuntimeError("Console service did not respond. Check connectivity before loading.") from exc
+    source = Path(path)
+    if source.stat().st_size > 4 * 1024 * 1024:
+        raise ValueError("Payload exceeds the size limit.")
+    data = source.read_bytes()
     if not data.startswith(b"\x7fELF") or len(data) > 4 * 1024 * 1024:
         raise ValueError("Invalid bundled payload.")
     with socket.create_connection((host, 9021), timeout=4) as sock:

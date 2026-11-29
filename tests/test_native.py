@@ -22,11 +22,12 @@ class NativeProtocolTests(unittest.TestCase):
                 reserve.bind(("127.0.0.1", 0))
                 port = reserve.getsockname()[1]
             binary = str(Path(temp) / "payload-test")
+            peer_file = Path(temp) / "allowed-peer"
             metadata = Path(temp) / "PPSA12345" / "param.json"
             metadata.parent.mkdir()
             metadata.write_text('{"contentId":"test","localizedParameters":{}}')
             subprocess.run(["cc", "-std=c11", "-D_DARWIN_C_SOURCE", "-Wall", "-Wextra",
-                            "-Werror", f"-DPLAYSYNC_PORT={port}", f'-DPLAYSYNC_METADATA_ROOT="{temp}"', str(ROOT / "payload/playsync.c"),
+                            "-Werror", f"-DPLAYSYNC_PORT={port}", f'-DPLAYSYNC_METADATA_ROOT="{temp}"', f'-DPLAYSYNC_PEER_FILE="{peer_file}"', str(ROOT / "payload/playsync.c"),
                             str(ROOT / "tests/mock_console.c"), "-o", binary], check=True)
             process = subprocess.Popen([binary])
             try:
@@ -54,3 +55,25 @@ class NativeProtocolTests(unittest.TestCase):
             finally:
                 process.terminate()
                 process.wait(timeout=5)
+
+            peer_file.write_text("127.0.0.2\n")
+            process = subprocess.Popen([binary])
+            try:
+                for attempt in range(30):
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=.2):
+                            break
+                    except OSError:
+                        time.sleep(.05)
+                else:
+                    self.fail("Restricted service did not start")
+                with self.assertRaises(ps5.ConsoleUnreachable):
+                    ps5.fetch_state("127.0.0.1", port)
+                self.assertIsNone(process.poll())
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+
+            peer_file.write_text("not an IP")
+            result = subprocess.run([binary], timeout=2)
+            self.assertNotEqual(result.returncode, 0)

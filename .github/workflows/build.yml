@@ -10,12 +10,22 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: '3.12'
+      - name: Verify runner architecture
+        run: test "$(uname -m)" = "${{ matrix.arch }}"
       - name: Tests
         run: uv run python -m unittest discover -s tests -v
       - name: Swift tests
@@ -26,8 +36,15 @@ jobs:
         run: |
           codesign --verify --deep --strict dist/PlaySync.app
           test ! -e dist/PlaySync.app/Contents/Resources/PlaySync.elf
-          ditto -c -k --keepParent dist/PlaySync.app dist/PlaySync-macOS.zip
+          test "$(lipo -archs dist/PlaySync.app/Contents/MacOS/PlaySync)" = "${{ matrix.arch }}"
+          test "$(lipo -archs dist/PlaySync.app/Contents/MacOS/presence-worker)" = "${{ matrix.arch }}"
+          ditto -c -k --keepParent dist/PlaySync.app "dist/PlaySync-${{ matrix.arch }}.zip"
+      - name: Package DMG
+        run: ./scripts/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: PlaySync-macOS
-          path: dist/PlaySync-macOS.zip
+          name: PlaySync-macOS-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/*.dmg
+            dist/*.sha256

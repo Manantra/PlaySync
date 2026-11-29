@@ -52,7 +52,7 @@ open dist/PlaySync.app
 
 The build uses SwiftUI for the interface and packages a Python worker into the app. It is locally ad-hoc signed, not notarized by Apple. No Python installation is needed to run the packaged app.
 
-Build on the target architecture. The current local build is arm64; Intel support has not been tested.
+Build on the target architecture. CI now builds both arm64 and x86_64 separately; the Intel build has not yet been tested with a real console.
 
 ```sh
 python3 -m unittest discover -s tests -v

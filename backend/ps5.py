@@ -3,6 +3,7 @@
 import json
 import re
 import socket
+import time
 from dataclasses import dataclass
 
 NATIVE_PORT = 8001
@@ -37,23 +38,40 @@ def parse_state(data: dict) -> GameState | None:
 def read_native(host: str, command: str, port: int | None = None) -> tuple[GameState | None, dict | None]:
     try:
         with socket.create_connection((host, NATIVE_PORT if port is None else port), timeout=2) as sock:
-            sock.settimeout(3)
+            deadline = time.monotonic() + 4
             sock.sendall((command + "\n").encode("ascii"))
-            with sock.makefile("rb") as stream:
-                line = stream.readline(512)
-                if not line.endswith(b"\n"):
+            pending = bytearray()
+
+            def receive(limit: int) -> bytes:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Console response deadline exceeded")
+                sock.settimeout(remaining)
+                return sock.recv(limit)
+
+            while b"\n" not in pending:
+                chunk = receive(512 - len(pending))
+                if not chunk:
                     raise ConsoleUnreachable("Incomplete status")
-                state = parse_state(json.loads(line))
-                if command != "META" or state is None:
-                    return state, None
-                body = stream.read(MAX_METADATA + 1)
-                if not body or len(body) > MAX_METADATA:
-                    return state, None
-                try:
-                    metadata = json.loads(body)
-                except ValueError:
-                    return state, None
-                return state, metadata if isinstance(metadata, dict) else None
+                pending.extend(chunk)
+                if len(pending) == 512 and b"\n" not in pending:
+                    raise ConsoleUnreachable("Status too large")
+            line, _, body = pending.partition(b"\n")
+            state = parse_state(json.loads(line))
+            if command != "META" or state is None:
+                return state, None
+            while len(body) <= MAX_METADATA:
+                chunk = receive(min(65536, MAX_METADATA + 1 - len(body)))
+                if not chunk:
+                    break
+                body.extend(chunk)
+            if not body or len(body) > MAX_METADATA:
+                return state, None
+            try:
+                metadata = json.loads(body)
+            except ValueError:
+                return state, None
+            return state, metadata if isinstance(metadata, dict) else None
     except (OSError, ValueError) as exc:
         raise ConsoleUnreachable from exc
 

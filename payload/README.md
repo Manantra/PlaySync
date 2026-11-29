@@ -27,10 +27,16 @@ from the moment the game actually launched. The counter is monotonic.
 
 The server accepts only private IPv4 and loopback peers, limits command size
 and read time, and does not offer arbitrary file access or a remote shutdown
-command. It does not yet authenticate clients. Run only on a trusted LAN;
+command. Payload 1.1 adds a total response deadline and an optional single-peer
+restriction. To enable it, place a file named `/data/playsync/allowed-peer`
+on the console containing only your Mac's private IPv4 address and restart
+the payload. A missing file preserves the LAN-only default. An invalid
+or unreadable file prevents startup. Keep a stable address for the Mac
+(e.g. a DHCP reservation). This is an IP restriction, not cryptographic
+authentication; it does not encrypt traffic. Run only on a trusted LAN;
 never forward the service or ELF loader ports to the internet.
 
 The new service can coexist with the legacy protocol on port 8000.
 Restarting the console unloads it. The initial payload passed a hardware test
 on firmware 11.40; compatibility with other versions is unverified.
-The pinned SDK build (v0.39) still requires a hardware test.
+The pinned SDK build (v0.39) and version 1.1 still require a hardware test.
