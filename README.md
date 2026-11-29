@@ -8,6 +8,14 @@ A macOS menu bar app that shows what you're playing on your PS5 in Discord.
 
 PlaySync reads the current game from a compatible payload on your console. It looks up the title and artwork, tracks the session time, and updates Discord through its local desktop IPC connection. No Discord bot or account token is needed.
 
+## Screenshot
+
+<p align="center">
+  <img src="docs/screenshots/playsync-macos.png" alt="PlaySync running on macOS with an active PS5 game and Discord connection" width="580">
+</p>
+
+Live capture on Apple silicon with PS5 firmware 11.40. The local IP address is masked.
+
 ## Requirements
 
 - macOS 13 or later (Apple silicon tested).
