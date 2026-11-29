@@ -6,11 +6,12 @@ export MACOSX_DEPLOYMENT_TARGET=13.0
 uv sync --locked --python 3.12
 swift build -c release
 bin="$(swift build -c release --show-bin-path)"
-mkdir -p dist
+output="${PLAYSYNC_OUTPUT_DIR:-$root/dist}"
+mkdir -p "$output"
 uv run --no-sync pyinstaller --noconfirm --clean --onefile \
   --name presence-worker --distpath "$root/.build/worker" \
   --workpath "$root/.build/pyinstaller" --specpath "$root/.build" backend/worker.py
-app="$root/dist/PlaySync.app"
+app="$output/PlaySync.app"
 # Do not carry an ELF over from an earlier local build.
 if [[ -f "$app/Contents/Resources/PlaySync.elf" ]]; then
   rm "$app/Contents/Resources/PlaySync.elf"
@@ -34,8 +35,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>PlaySync</string>
 <key>CFBundleDisplayName</key><string>PlaySync</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.5.0</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>0.6.0</string>
+<key>CFBundleVersion</key><string>6</string>
+<key>PlaySyncReleaseChannel</key><string>beta</string>
 <key>CFBundleIconFile</key><string>PlaySync.icns</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSLocalNetworkUsageDescription</key><string>PlaySync connects to your PlayStation on your local network.</string>

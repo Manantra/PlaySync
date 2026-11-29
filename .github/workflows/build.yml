@@ -18,6 +18,8 @@ jobs:
           python-version: '3.12'
       - name: Tests
         run: uv run python -m unittest discover -s tests -v
+      - name: Swift tests
+        run: swift test
       - name: Build application
         run: ./scripts/build.sh
       - name: Verify

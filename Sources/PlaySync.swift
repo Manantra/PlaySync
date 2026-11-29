@@ -235,11 +235,16 @@ final class Session: ObservableObject {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var shared: AppDelegate?
     let session = Session()
+    let updates = UpdateChecker()
+    let loginItem = LoginItem()
     var waitingToQuit = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.shared = self
         session.startup()
+        if UserDefaults.standard.bool(forKey: "automaticUpdateChecks") {
+            Task { await updates.check() }
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -257,14 +262,14 @@ struct PlaySync: App {
 
     var body: some Scene {
         Window("PlaySync", id: "main") {
-            ContentView(session: delegate.session)
+            ContentView(session: delegate.session, updates: delegate.updates, loginItem: delegate.loginItem)
                 .frame(width: 420)
                 .padding(24)
         }
         .windowResizability(.contentSize)
 
         MenuBarExtra {
-            MenuContent(session: delegate.session)
+            MenuContent(session: delegate.session, updates: delegate.updates)
         } label: {
             MenuLabel(session: delegate.session)
         }
@@ -283,6 +288,7 @@ struct MenuLabel: View {
 
 struct MenuContent: View {
     @ObservedObject var session: Session
+    @ObservedObject var updates: UpdateChecker
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         Text(session.presence?.title ?? (session.running ? "Waiting for game" : "Not connected"))
@@ -294,10 +300,13 @@ struct MenuContent: View {
             Button("Disconnect") { session.stop() }.disabled(session.stopping)
         }
         Divider()
-        Button("Check for Updates…") {
-            if let url = URL(string: "https://github.com/Manantra/PlaySync/releases") {
-                NSWorkspace.shared.open(url)
-            }
+        Button(updates.checking ? "Checking for Updates…" : "Check for Updates…") {
+            Task { await updates.check() }
+        }.disabled(updates.checking)
+        if let release = updates.available {
+            Button("Download " + release.tag_name) { updates.openRelease() }
+        } else if let message = updates.message {
+            Text(message)
         }
         Button("Quit PlaySync") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
@@ -305,6 +314,9 @@ struct MenuContent: View {
 
 struct ContentView: View {
     @ObservedObject var session: Session
+    @ObservedObject var updates: UpdateChecker
+    @ObservedObject var loginItem: LoginItem
+    @AppStorage("automaticUpdateChecks") private var automaticUpdateChecks = false
     @AppStorage("host") private var host = ""
     @AppStorage("interval") private var interval = 5
     @AppStorage("applicationID") private var applicationID = "1576723980004491444"
@@ -364,6 +376,22 @@ struct ContentView: View {
                     if session.busy { ProgressView().controlSize(.small) }
                 }
                 Toggle("Connect automatically on launch", isOn: $autoConnect)
+                Toggle("Open at Login", isOn: Binding(
+                    get: { loginItem.status == .enabled || loginItem.status == .requiresApproval },
+                    set: { loginItem.setEnabled($0) }
+                ))
+                if loginItem.status == .requiresApproval {
+                    Button("Approve in System Settings…") { loginItem.openSettings() }
+                }
+                if let message = loginItem.message {
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                }
+                Toggle("Automatically check for updates", isOn: $automaticUpdateChecks)
+                if let release = updates.available {
+                    Button("Download " + release.tag_name) { updates.openRelease() }
+                } else if let message = updates.message {
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                }
                 DisclosureGroup("Advanced", isExpanded: $advanced) {
                     VStack(alignment: .leading, spacing: 10) {
                         Stepper("Refresh every \(interval) seconds", value: $interval, in: 2...30)
@@ -394,6 +422,8 @@ struct ContentView: View {
                 .disabled(session.stopping)
             }
         }
+        .onAppear { loginItem.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in loginItem.refresh() }
         .confirmationDialog("Load the payload onto your PS5?", isPresented: $confirmLoad, titleVisibility: .visible) {
             Button("Load Payload") { session.loadPayload(host: host.trimmingCharacters(in: .whitespacesAndNewlines)) }
             Button("Cancel", role: .cancel) {}

@@ -39,7 +39,7 @@ Only approve a build you trust.
 
 If you have built the PlaySync ELF file, **Load Payload…** lets you select it and send it to your console's existing ELF loader. Only load files you trust and that support your firmware. A mismatched payload can crash the console.
 
-Close the window to keep the app running in the menu bar. Disconnect or quit to clear its activity. The application ID and Discord IPC socket can be changed in Advanced settings.
+Close the window to keep the app running in the menu bar. In PlaySync 0.6, **Open at Login** is optional and managed by macOS. **Automatically check for updates** optionally checks the public GitHub releases when the app starts. Manual checks are available in the menu bar; updates are downloaded manually. Neither option is enabled automatically. Disconnect or quit to clear its activity. The application ID and Discord IPC socket can be changed in Advanced settings.
 
 ## Build
 
