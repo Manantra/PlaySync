@@ -6,7 +6,7 @@ import socket
 import time
 from pathlib import Path
 
-from ps5 import fetch_state, ConsoleUnreachable
+from ps5 import fetch_state, ConsoleUnreachable, NATIVE_PORT
 
 DISCOVERY = b"SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00030010\n"
 
@@ -41,8 +41,8 @@ def deploy(host, path):
     if not any(address in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
         raise ValueError("Payload loading is limited to private LAN addresses.")
     try:
-        fetch_state(host)
-        return {"message": "Payload is already running."}
+        fetch_state(host, NATIVE_PORT)
+        return {"message": "PlaySync payload is already running."}
     except ConsoleUnreachable:
         pass
     data = Path(path).read_bytes()
@@ -54,8 +54,8 @@ def deploy(host, path):
         sock.shutdown(socket.SHUT_WR)
     for _ in range(8):
         try:
-            fetch_state(host)
-            return {"message": "Payload is running."}
+            fetch_state(host, NATIVE_PORT)
+            return {"message": "PlaySync payload is running."}
         except ConsoleUnreachable:
             time.sleep(1)
     raise RuntimeError("Payload did not respond. Check the console before retrying.")

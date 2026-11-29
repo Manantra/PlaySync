@@ -43,7 +43,7 @@ class PresenceClient:
 
         # 1. The game's own param.json, from the console (PS5 titles, homebrew).
         try:
-            param = fetch_param(self.host, self.port)
+            param = fetch_param(self.host, self.port, expected_title=title_id)
         except ConsoleUnreachable:
             log.warning("could not fetch title info for %s, console unreachable", title_id)
             return None

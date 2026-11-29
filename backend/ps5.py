@@ -39,39 +39,81 @@ def parse_game(message: list[str]) -> GameState | None:
         raise ConsoleUnreachable
 
 
-def fetch_state(host: str, port: int = 8000) -> GameState | None:
+NATIVE_PORT = 8001
+LEGACY_PORT = 8000
+MAX_METADATA = 1024 * 1024
+
+
+def read_native(host: str, command: str) -> tuple[GameState | None, dict | None]:
+    with socket.create_connection((host, NATIVE_PORT), timeout=1) as sock:
+        sock.settimeout(3)
+        sock.sendall((command + "\n").encode("ascii"))
+        with sock.makefile("rb") as stream:
+            line = stream.readline(512)
+            try:
+                data = json.loads(line)
+                if (not isinstance(data, dict) or data.get("protocol") != 1
+                        or data.get("payload") != "PlaySync"):
+                    raise ValueError("Unexpected payload")
+                if data.get("state") == "idle":
+                    return None, None
+                if data.get("state") != "game":
+                    raise ValueError("Unexpected state")
+                title_id = data["title_id"]
+                elapsed = data["elapsed"]
+                if not isinstance(title_id, str) or type(elapsed) is not int:
+                    raise ValueError("Invalid game state")
+                state = parse_game(["GAME", title_id, str(elapsed)])
+                if command != "META":
+                    return state, None
+                body = stream.read(MAX_METADATA + 1)
+                if len(body) > MAX_METADATA:
+                    return state, None
+                param = json.loads(body) if body else None
+                return state, param if isinstance(param, dict) else None
+            except (ValueError, KeyError, TypeError) as exc:
+                raise ConsoleUnreachable from exc
+
+
+def fetch_state(host: str, port: int = LEGACY_PORT) -> GameState | None:
+    if port in (LEGACY_PORT, NATIVE_PORT):
+        try:
+            return read_native(host, "STATUS")[0]
+        except (OSError, ConsoleUnreachable):
+            if port == NATIVE_PORT:
+                raise ConsoleUnreachable
     try:
         with socket.create_connection((host, port), timeout=3) as sock:
-            message = sock.makefile("r", encoding="utf-8", errors="replace").readline(256).split()
-            state = parse_game(message)
-            log.debug("polled %s:%s -> %s", host, port, state)
-            return state
-    except OSError as e:
-        raise ConsoleUnreachable from e
+            with sock.makefile("r", encoding="utf-8", errors="replace") as stream:
+                return parse_game(stream.readline(256).split())
+    except OSError as exc:
+        raise ConsoleUnreachable from exc
 
 
-def fetch_param(host: str, port: int = 8000) -> dict | None:
-    """Ask the payload for the running game's param.json.
-
-    Returns None when the console sent no file, which is the normal case for
-    PS4 titles.
-    """
+def fetch_param(host: str, port: int = LEGACY_PORT, expected_title: str | None = None) -> dict | None:
+    if port in (LEGACY_PORT, NATIVE_PORT):
+        try:
+            state, metadata = read_native(host, "META")
+            if expected_title and (state is None or state.title_id != expected_title):
+                return None
+            return metadata
+        except (OSError, ConsoleUnreachable):
+            if port == NATIVE_PORT:
+                raise ConsoleUnreachable
     try:
         with socket.create_connection((host, port), timeout=3) as sock:
             sock.sendall(b"PARAM\n")
-            data = sock.makefile("r", encoding="utf-8", errors="replace").read(1024 * 1024)
-            line, _, rest = data.partition("\n")
-            log.debug("PARAM reply: state line %r, %d bytes of JSON", line, len(rest))
-            try:
-                return json.loads(rest)
-            except json.JSONDecodeError:
-                return None
-
-    except OSError as e:
-        raise ConsoleUnreachable from e
-
-
-if __name__ == "__main__":
-    # Quick standalone check against the console.
-    logging.basicConfig(level=logging.DEBUG)
-    print(fetch_state("192.168.1.18"))
+            with sock.makefile("rb") as stream:
+                state = parse_game(stream.readline(256).decode("ascii").split())
+                if expected_title and (state is None or state.title_id != expected_title):
+                    return None
+                body = stream.read(MAX_METADATA + 1)
+                if len(body) > MAX_METADATA:
+                    return None
+                try:
+                    metadata = json.loads(body)
+                    return metadata if isinstance(metadata, dict) else None
+                except ValueError:
+                    return None
+    except (OSError, UnicodeError) as exc:
+        raise ConsoleUnreachable from exc

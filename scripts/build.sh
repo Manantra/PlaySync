@@ -18,10 +18,9 @@ fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/PlaySync" "$app/Contents/MacOS/"
 cp "$root/.build/worker/presence-worker" "$app/Contents/MacOS/"
-payload="$root/local-assets/PlaySync.elf"
-if [[ "${INCLUDE_LOCAL_PAYLOAD:-0}" == 1 && -f "$payload" ]]; then
-  echo "dfe143b4d101725530e35e3b975e817853be6076094db7e5e66abb5024cc6013  $payload" | shasum -a 256 -c
-  cp "$payload" "$app/Contents/Resources/PlaySync.elf"
+if [[ "${INCLUDE_NATIVE_PAYLOAD:-0}" == 1 ]]; then
+  make -C payload
+  cp payload/PlaySync.elf "$app/Contents/Resources/PlaySync.elf"
 fi
 cp LICENSE NOTICE "$app/Contents/Resources/"
 cp assets/playsync.svg "$app/Contents/Resources/"
@@ -35,8 +34,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>PlaySync</string>
 <key>CFBundleDisplayName</key><string>PlaySync</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3.0</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>CFBundleIconFile</key><string>PlaySync.icns</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSLocalNetworkUsageDescription</key><string>PlaySync connects to your PlayStation on your local network.</string>

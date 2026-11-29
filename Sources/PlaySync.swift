@@ -156,13 +156,13 @@ final class Session: ObservableObject {
             url = bundled
         } else {
             let picker = NSOpenPanel()
-            picker.title = "Choose a compatible PS5 payload"
+            picker.title = "Choose the PlaySync PS5 payload"
             picker.canChooseFiles = true
             picker.canChooseDirectories = false
             picker.allowsMultipleSelection = false
             guard picker.runModal() == .OK, let selected = picker.url else { return }
             guard selected.pathExtension.lowercased() == "elf" else {
-                error = "Choose an ELF payload."
+                error = "Choose the PlaySync ELF payload."
                 return
             }
             url = selected

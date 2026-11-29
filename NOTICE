@@ -1,8 +1,9 @@
 PlaySync is distributed under GPL-3.0-or-later. See LICENSE.
 
-The Python client modules have been modified for the macOS application.
-The public distribution does not include a PlayStation payload.
-The application requires a compatible, separately obtained payload.
+The PS5 payload is built with the PS5 Payload SDK:
+https://github.com/ps5-payload-dev/sdk
+The SDK is primarily GPL-3.0-or-later, with BSD-licensed FreeBSD headers
+and other exceptions identified in its source. The SDK is not vendored here.
 
 Game metadata can be supplied by PlayStation title services,
 PROSPEROPatches and ORBISPatches. These services are not part of PlaySync.

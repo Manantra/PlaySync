@@ -10,3 +10,4 @@ local-assets/
 dist-before-rename/
 
 .build-package.log
+payload/PlaySync.elf

@@ -15,7 +15,7 @@ PlaySync reads the current game from a compatible payload on your console. It lo
 - The Mac and PS5 on the same local network.
 - Discord's desktop app, with activity sharing enabled.
 
-The client was tested on PS5 firmware 11.40. Other firmware versions have not been verified. The payload is not distributed with PlaySync.
+The legacy client protocol was tested on PS5 firmware 11.40. Other firmware versions have not been verified. The new PlaySync payload has passed host-side tests, but has not yet been tested on a PS5. The public build does not bundle a payload binary.
 
 ## Getting started
 
@@ -24,7 +24,7 @@ The client was tested on PS5 firmware 11.40. Other firmware versions have not be
 3. Use **Find PS5** or enter the console's IPv4 address.
 4. Click **Connect**. The app will retry if the console or Discord is unavailable.
 
-If you have a compatible ELF file, **Load Payload…** lets you select it and send it to your console's existing ELF loader. Only load files you trust and that support your firmware. A mismatched payload can crash the console.
+If you have built the PlaySync ELF file, **Load Payload…** lets you select it and send it to your console's existing ELF loader. Only load files you trust and that support your firmware. A mismatched payload can crash the console.
 
 Close the window to keep the app running in the menu bar. Disconnect or quit to clear its activity. The application ID and Discord IPC socket can be changed in Advanced settings.
 
@@ -47,16 +47,25 @@ python3 -m unittest discover -s tests -v
 
 ## Payload compatibility
 
-PlaySync expects a TCP presence service on port 8000. Opening a connection returns one line:
+The new PlaySync payload listens on TCP port 8001 and uses a versioned,
+request-based protocol. Build it using the
+[PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk):
 
-```text
-IDLE
-GAME PPSA12345 120
+```sh
+export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
+make -C payload
 ```
 
-The second form contains the title ID and elapsed seconds. Sending `PARAM\n` requests game metadata JSON following the state line. The separate ELF loader, when used, must be listening on TCP port 9021.
+The resulting file is `payload/PlaySync.elf`. For a local build that bundles it:
 
-Keep both services on your trusted local network; do not forward their ports to the internet.
+```sh
+INCLUDE_NATIVE_PAYLOAD=1 ./scripts/build.sh
+```
+
+The public macOS build does not contain the binary. See
+[the protocol reference](payload/README.md) for details. The client still
+accepts the legacy TCP port 8000 protocol as a fallback; the integrated
+loader expects the new PlaySync payload.
 
 ## Privacy
 
