@@ -7,6 +7,8 @@ import json
 import logging
 import re
 import sys
+import ssl
+from functools import lru_cache
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -66,6 +68,21 @@ NAME_MATCH_THRESHOLD = 0.85
 USER_AGENT = "Mozilla/5.0 (compatible; PlaySync/0.3)"
 
 
+@lru_cache(maxsize=1)
+def metadata_tls_context() -> ssl.SSLContext:
+    # A frozen Python built on a CI runner can retain a CA path that does
+    # not exist on the user's Mac. Use macOS's standard CA bundle explicitly.
+    # Certificate and hostname verification remain enabled.
+    if sys.platform == "darwin":
+        return ssl.create_default_context(cafile="/etc/ssl/cert.pem")
+    return ssl.create_default_context()
+
+
+def open_metadata(request, *, timeout=5):
+    return urllib.request.urlopen(request, timeout=timeout,
+                                  context=metadata_tls_context())
+
+
 @dataclass
 class TitleInfo:
     name: str
@@ -102,7 +119,7 @@ def find_store_image(content_id: str) -> str | None:
     for url in store_image_candidates(content_id):
         try:
             # Opening the URL is enough: a missing cover raises HTTPError.
-            with urllib.request.urlopen(url, timeout=5):
+            with open_metadata(url):
                 log.debug("cover found at %s", url)
                 return url
         except urllib.error.HTTPError as e:
@@ -126,7 +143,7 @@ def tmdb_url(title_id: str) -> str:
 def lookup_ps4_title(title_id: str) -> TitleInfo | None:
     url = tmdb_url(title_id)
     try:
-        with urllib.request.urlopen(url, timeout=5) as response:
+        with open_metadata(url) as response:
             data = json.load(response)
 
         name = data["names"][0]["name"]
@@ -189,7 +206,7 @@ def lookup_patch_site(title_id: str) -> TitleInfo | None:
     url = PATCH_SITE_URL.format(site=site, title_id=title_id)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with open_metadata(request) as response:
             page = response.read(MAX_PAGE_BYTES).decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
         # 404 is the normal answer for a game the site does not know.
@@ -235,7 +252,7 @@ def search_patch_site(term: str, site: str) -> list[dict]:
     url = SEARCH_URL.format(site=site, term=urllib.parse.quote(term))
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with open_metadata(request) as response:
             data = json.loads(response.read(MAX_PAGE_BYTES))
     except (OSError, ValueError) as e:
         log.debug("search on %s for %r failed: %r", site, term, e)

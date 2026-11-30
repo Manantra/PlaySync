@@ -23,6 +23,14 @@ def snapshot(client):
 
 def run():
     import sys
+    if len(sys.argv) == 2 and sys.argv[1] == "check-tls":
+        from titles import metadata_tls_context
+        import ssl
+        context = metadata_tls_context()
+        if not context.check_hostname or context.verify_mode != ssl.CERT_REQUIRED or not context.cert_store_stats()["x509_ca"]:
+            sys.exit("Metadata TLS trust check failed")
+        print("Metadata TLS trust check passed")
+        return
     if len(sys.argv) > 1 and sys.argv[1] in ("discover", "deploy"):
         from console_tools import run_command
         sys.exit(run_command(sys.argv[1:]))

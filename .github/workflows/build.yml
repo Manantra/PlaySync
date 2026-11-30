@@ -61,6 +61,7 @@ jobs:
       - name: Verify
         run: |
           codesign --verify --deep --strict dist/PlaySync.app
+          SSL_CERT_FILE=/nonexistent/build-machine/cert.pem SSL_CERT_DIR=/nonexistent/build-machine/certs dist/PlaySync.app/Contents/MacOS/presence-worker check-tls
           echo "f7c6aa1d6eb5cacb7c050bf1e4dce0f488e49a2cf614e49ba3e4727542ad7ddf  dist/PlaySync.app/Contents/Resources/PlaySync.elf" | shasum -a 256 -c
           (cd dist/PlaySync.app/Contents/Resources/PayloadSources && shasum -a 256 -c SHA256SUMS)
           test "$(lipo -archs dist/PlaySync.app/Contents/MacOS/PlaySync)" = "${{ matrix.arch }}"
