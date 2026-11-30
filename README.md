@@ -113,3 +113,12 @@ Discord activity visibility follows your Discord privacy settings.
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+## Release workflow
+
+Maintainers can run the **macOS build** workflow on the main branch with
+`draft_release` enabled. After both architectures pass their tests and
+installer verification, the workflow creates a beta release draft with
+the DMGs and SHA-256 files. Existing releases and tags are not overwritten.
+Review the notes and compatibility information before publishing the draft.
+Regular pushes and pull requests never create releases.

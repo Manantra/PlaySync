@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      draft_release:
+        description: Create a verified beta release draft (main branch only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -70,3 +75,50 @@ jobs:
             dist/*.zip
             dist/*.dmg
             dist/*.sha256
+
+  release-draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.draft_release && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: macos-15
+    permissions:
+      contents: write
+    concurrency:
+      group: release-draft
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: PlaySync-macOS-*
+          path: release-artifacts
+      - name: Verify both installers
+        id: verify
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' pyproject.toml)
+          ./scripts/verify-release.sh release-artifacts "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Create release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION-beta"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "Tag already exists; refusing to reuse it."
+            exit 1
+          else
+            status=$?
+            if [[ "$status" != 2 ]]; then exit "$status"; fi
+          fi
+          gh release create "$tag" \
+            "release-artifacts/PlaySync-macOS-arm64/PlaySync-$VERSION-arm64.dmg" \
+            "release-artifacts/PlaySync-macOS-arm64/PlaySync-$VERSION-arm64.dmg.sha256" \
+            "release-artifacts/PlaySync-macOS-x86_64/PlaySync-$VERSION-x86_64.dmg" \
+            "release-artifacts/PlaySync-macOS-x86_64/PlaySync-$VERSION-x86_64.dmg.sha256" \
+            --target "$GITHUB_SHA" --title "PlaySync $VERSION beta" \
+            --draft --prerelease --generate-notes
