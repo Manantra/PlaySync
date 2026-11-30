@@ -8,3 +8,7 @@ bundle includes the exact SDK source archive and its original notices.
 
 Game metadata can be supplied by PlayStation title services,
 PROSPEROPatches and ORBISPatches. These services are not part of PlaySync.
+
+The experimental authenticated service (not in the released ELF) uses
+Monocypher 4.0.3, under BSD-2-Clause OR CC0-1.0. See
+payload/auth/vendor/LICENCE.md and the original source notices.
