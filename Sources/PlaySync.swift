@@ -489,17 +489,7 @@ struct ContentView: View {
     }
 
     private var artwork: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 12).fill(.quaternary)
-            Image(nsImage: NSApp.applicationIconImage).resizable().scaledToFit().padding(4)
-            if let url = session.presence?.imageURL, url.scheme == "https" {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: { Color.clear }
-            }
-        }
-        .frame(width: 96, height: 96)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        GameArtwork(url: session.presence?.imageURL)
     }
 
     private func sectionTitle(_ key: String) -> some View {
