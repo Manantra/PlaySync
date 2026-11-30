@@ -263,16 +263,25 @@ struct PlaySync: App {
 
     var body: some Scene {
         Window("PlaySync", id: "main") {
+            CompactView(session: delegate.session, updates: delegate.updates)
+                .padding(16)
+                .frame(width: 364)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+
+        Window(L10n.text("Settings"), id: "settings") {
             ScrollView {
-                ContentView(session: delegate.session, updates: delegate.updates, loginItem: delegate.loginItem)
-                    .frame(maxWidth: 480)
-                    .padding(22)
+                PreferencesView(session: delegate.session, updates: delegate.updates, loginItem: delegate.loginItem)
+                    .frame(maxWidth: 430)
+                    .padding(18)
                     .frame(maxWidth: .infinity)
             }
-            .frame(minWidth: 524, minHeight: 360)
+            .frame(minWidth: 400, minHeight: 300)
         }
-        .defaultSize(width: 524, height: 680)
+        .defaultSize(width: 466, height: 520)
         .windowResizability(.contentMinSize)
+        .keyboardShortcut(",", modifiers: .command)
 
         MenuBarExtra {
             MenuContent(session: delegate.session, updates: delegate.updates)
@@ -302,6 +311,10 @@ struct MenuContent: View {
             NSApp.activate(ignoringOtherApps: true)
             openWindow(id: "main")
         }
+        Button(L10n.text("Settings")) {
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: "settings")
+        }
         if session.running {
             Button(L10n.text("Disconnect")) { session.stop() }.disabled(session.stopping)
         }
@@ -323,7 +336,138 @@ struct MenuContent: View {
     }
 }
 
-struct ContentView: View {
+struct CompactView: View {
+    @ObservedObject var session: Session
+    @ObservedObject var updates: UpdateChecker
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("host") private var host = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text(L10n.text("NOW PLAYING"))
+                    .font(.caption2.weight(.semibold))
+                    .tracking(1)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    openWindow(id: "settings")
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 26, height: 24)
+                }
+                .buttonStyle(.borderless)
+                .help(L10n.text("Settings"))
+                .accessibilityLabel(L10n.text("Settings"))
+            }
+
+            HStack(spacing: 12) {
+                GameArtwork(url: session.presence?.imageURL, size: 72)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(session.presence?.title ?? L10n.text(session.presence?.console == true ? "No game running" : "Ready to play"))
+                        .font(.system(size: 17, weight: .semibold))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let start = session.presence?.startedAt {
+                        Label {
+                            Text(Date(timeIntervalSince1970: start), style: .timer)
+                                .monospacedDigit()
+                        } icon: {
+                            Image(systemName: "clock")
+                        }
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    } else {
+                        Text(L10n.text("PlayStation activity for Discord"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    if let id = session.presence?.titleID {
+                        Text(id).font(.caption2.monospaced()).foregroundStyle(.tertiary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 13)
+                    .fill(LinearGradient(colors: [.indigo.opacity(0.16), .cyan.opacity(0.04)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.07)) }
+
+            HStack(spacing: 8) {
+                connection("PlayStation", icon: "gamecontroller", connected: session.presence?.console == true)
+                connection("Discord", icon: "bubble.left.and.bubble.right", connected: session.presence?.discord == true)
+            }
+
+            if let error = session.error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.red)
+                    .lineLimit(2).help(error)
+            }
+            if let release = updates.available {
+                Button {
+                    openWindow(id: "settings")
+                } label: {
+                    Label(L10n.format("Update available: %@", release.tag_name), systemImage: "arrow.down.circle")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+            }
+            Divider()
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(session.stopping ? L10n.text("Disconnecting…") :
+                         session.running ? (session.presence == nil ? L10n.text("Connecting…") : L10n.text("Monitoring")) : L10n.text("Disconnected"))
+                        .font(.caption.weight(.medium))
+                    Text(L10n.format("Version %@", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                Button(session.running ? L10n.text("Disconnect") : L10n.text("Connect")) {
+                    if session.running { session.stop() }
+                    else if host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        openWindow(id: "settings")
+                    } else {
+                        session.startSaved(host: host.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                .disabled(session.stopping || session.busy)
+            }
+        }
+    }
+
+    private func connection(_ name: String, icon: String, connected: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 15))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.caption.weight(.medium))
+                HStack(spacing: 4) {
+                    Circle().fill(connected ? Color.green : Color.secondary.opacity(0.45))
+                        .frame(width: 6, height: 6)
+                    Text(L10n.text(connected ? "Connected" : "Offline"))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 9))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct PreferencesView: View {
     @ObservedObject var session: Session
     @ObservedObject var updates: UpdateChecker
     @ObservedObject var loginItem: LoginItem
@@ -333,67 +477,10 @@ struct ContentView: View {
     @AppStorage("applicationID") private var applicationID = "1576723980004491444"
     @AppStorage("discordSocket") private var socket = ""
     @AppStorage("autoConnect") private var autoConnect = true
-    @State private var advanced = false
     @State private var confirmLoad = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("PlaySync").font(.headline)
-                Spacer()
-                Text(L10n.format("Version %@", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 12) {
-                sectionTitle("NOW PLAYING")
-                HStack(spacing: 18) {
-                    artwork
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(session.presence?.title ?? L10n.text(session.presence?.console == true ? "No game running" : "Ready to play"))
-                            .font(.title2.weight(.semibold))
-                            .lineLimit(2)
-                        if let id = session.presence?.titleID {
-                            Text(id).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        } else {
-                            Text(L10n.text("PlayStation activity for Discord")).font(.callout).foregroundStyle(.secondary)
-                        }
-                        if let start = session.presence?.startedAt {
-                            Label {
-                                Text(Date(timeIntervalSince1970: start), style: .timer)
-                                    .font(.system(.body, design: .monospaced))
-                            } icon: {
-                                Image(systemName: "clock").foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(LinearGradient(colors: [Color.indigo.opacity(0.19), Color.cyan.opacity(0.06)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-            }
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.secondary.opacity(0.15)) }
-
-            VStack(alignment: .leading, spacing: 10) {
-                sectionTitle("CONNECTIONS")
-                HStack(spacing: 10) {
-                    status("PlayStation", icon: "gamecontroller", connected: session.presence?.console == true)
-                    status("Discord", icon: "bubble.left.and.bubble.right", connected: session.presence?.discord == true)
-                }
-                if let last = session.lastUpdate, session.running {
-                    HStack {
-                        Text(L10n.text("Last response"))
-                        Spacer()
-                        Text(last, style: .time).monospacedDigit()
-                    }.font(.caption).foregroundStyle(.secondary)
-                }
-            }
-
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 sectionTitle("CONSOLE")
                 Text(L10n.text("Console IP address")).font(.caption).foregroundStyle(.secondary)
@@ -427,7 +514,8 @@ struct ContentView: View {
             }.padding(14)
                 .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
 
-            DisclosureGroup(L10n.text("Settings"), isExpanded: $advanced) {
+            VStack(alignment: .leading, spacing: 10) {
+                sectionTitle("PREFERENCES")
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle(L10n.text("Connect automatically on launch"), isOn: $autoConnect)
                     Toggle(L10n.text("Open at Login"), isOn: Binding(
@@ -451,11 +539,18 @@ struct ContentView: View {
                             TextField(L10n.text("Custom IPC socket (optional)"), text: $socket)
                         }.padding(.top, 6).disabled(session.running)
                     }
-                }.padding(.top, 10)
+                }
             }
             .padding(14)
             .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
 
+            if let last = session.lastUpdate, session.running {
+                HStack {
+                    Text(L10n.text("Last response"))
+                    Spacer()
+                    Text(last, style: .time).monospacedDigit()
+                }.font(.caption).foregroundStyle(.secondary)
+            }
             if let release = updates.available {
                 Button(updates.downloading ? L10n.text("Downloading…") : L10n.format("Download %@", release.tag_name)) {
                     Task { await updates.download() }
@@ -499,10 +594,6 @@ struct ContentView: View {
         }
     }
 
-    private var artwork: some View {
-        GameArtwork(url: session.presence?.imageURL)
-    }
-
     private func sectionTitle(_ key: String) -> some View {
         Text(L10n.text(key))
             .font(.caption2.weight(.semibold))
@@ -510,23 +601,4 @@ struct ContentView: View {
             .foregroundStyle(.secondary)
     }
 
-    private func status(_ name: String, icon: String, connected: Bool) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon).font(.title3).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.callout.weight(.medium))
-                HStack(spacing: 5) {
-                    Circle().fill(connected ? Color.green : Color.secondary.opacity(0.5))
-                        .frame(width: 7, height: 7)
-                    Text(L10n.text(connected ? "Connected" : "Offline"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
-        .accessibilityElement(children: .combine)
-    }
 }

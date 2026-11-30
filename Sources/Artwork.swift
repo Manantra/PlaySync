@@ -44,6 +44,7 @@ enum ArtworkLoader {
 
 struct GameArtwork: View {
     let url: URL?
+    var size: CGFloat = 96
     @State private var image: NSImage?
     @State private var loadedURL: URL?
 
@@ -56,7 +57,7 @@ struct GameArtwork: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().scaledToFit().padding(4)
             }
         }
-        .frame(width: 96, height: 96)
+        .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .task(id: url) {
             image = nil
