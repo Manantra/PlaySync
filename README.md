@@ -77,9 +77,8 @@ SDK release v0.39 on macOS, install `llvm@18` via Homebrew and run:
 ./scripts/build-payload.sh
 ```
 
-The script verifies the SDK archive against its SHA-256 digest. The pinned
-SDK build has compiled successfully but has not yet been tested on hardware.
-The earlier hardware-tested build used a locally installed SDK.
+The script verifies the SDK archive against its SHA-256 digest. The permanent pinned SDK build has compiled successfully.
+The original hardware-tested build used a locally installed SDK. A separate timed 1.1.0 test build using pinned SDK v0.39 has now passed on firmware 11.40. The permanent 1.1.0 binary still needs its own hardware test.
 
 For a local build that bundles a payload built with your configured SDK:
 
@@ -87,7 +86,16 @@ For a local build that bundles a payload built with your configured SDK:
 INCLUDE_NATIVE_PAYLOAD=1 ./scripts/build.sh
 ```
 
-The public macOS build does not contain the ELF binary. See
+A release candidate can be prepared with the exact ELF and matching SDK
+source archive:
+
+```sh
+./scripts/prepare-payload-bundle.sh
+PLAYSYNC_PAYLOAD_BUNDLE="$PWD/.build/payload-bundle" ./scripts/build.sh
+```
+
+This path is reserved for the candidate pending the permanent payload test.
+The currently published macOS builds do not contain the ELF binary. See
 [the protocol reference](payload/README.md) for details. PlaySync 0.5 and later
 use port 8001 exclusively.
 

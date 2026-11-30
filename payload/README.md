@@ -39,7 +39,11 @@ never forward the service or ELF loader ports to the internet.
 The new service can coexist with the legacy protocol on port 8000.
 Restarting the console unloads it. The initial payload passed a hardware test
 on firmware 11.40; compatibility with other versions is unverified.
-The pinned SDK build (v0.39) and version 1.1 still require a hardware test.
+The timed 1.1.0 build using SDK v0.39 passed on firmware 11.40:
+status, metadata, unknown-command rejection, one-second idle request
+timeout, coexistence with the original service and automatic shutdown
+were verified. The permanent 1.1.0 ELF and IP restriction are not yet
+hardware-tested.
 
 For a separate hardware smoke test, run `./scripts/build-payload.sh test-build`
 from the project root. It produces `payload/PlaySync-test.elf` on port 8002,

@@ -12,14 +12,25 @@ uv run --no-sync pyinstaller --noconfirm --clean --onefile \
   --name presence-worker --distpath "$root/.build/worker" \
   --workpath "$root/.build/pyinstaller" --specpath "$root/.build" backend/worker.py
 app="$output/PlaySync.app"
-# Do not carry an ELF over from an earlier local build.
-if [[ -f "$app/Contents/Resources/PlaySync.elf" ]]; then
-  rm "$app/Contents/Resources/PlaySync.elf"
-fi
+# Avoid carrying a payload or its source bundle over from an earlier build.
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+rm -f "$app/Contents/Resources/PlaySync.elf"
+if [[ -d "$app/Contents/Resources/PayloadSources" ]]; then
+  rm -rf "$app/Contents/Resources/PayloadSources"
+fi
 cp "$bin/PlaySync" "$app/Contents/MacOS/"
 cp "$root/.build/worker/presence-worker" "$app/Contents/MacOS/"
-if [[ "${INCLUDE_NATIVE_PAYLOAD:-0}" == 1 ]]; then
+if [[ -n "${PLAYSYNC_PAYLOAD_BUNDLE:-}" ]]; then
+  bundle="$PLAYSYNC_PAYLOAD_BUNDLE"
+  (cd "$bundle" && shasum -a 256 -c SHA256SUMS)
+  # Pin the precise candidate, rather than rebuilding independently on each Mac.
+  echo "f7c6aa1d6eb5cacb7c050bf1e4dce0f488e49a2cf614e49ba3e4727542ad7ddf  $bundle/PlaySync.elf" | shasum -a 256 -c
+  cp "$bundle/PlaySync.elf" "$app/Contents/Resources/PlaySync.elf"
+  mkdir -p "$app/Contents/Resources/PayloadSources"
+  cp "$bundle"/{sdk-v0.39-source.tar.gz,SDK-LICENSE,BUILD-INFO.txt} "$app/Contents/Resources/PayloadSources/"
+  (cd "$app/Contents/Resources/PayloadSources" && shasum -a 256 ../PlaySync.elf sdk-v0.39-source.tar.gz > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+  ditto "$bundle/source" "$app/Contents/Resources/PayloadSources/source"
+elif [[ "${INCLUDE_NATIVE_PAYLOAD:-0}" == 1 ]]; then
   make -C payload
   cp payload/PlaySync.elf "$app/Contents/Resources/PlaySync.elf"
 fi
@@ -35,8 +46,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>PlaySync</string>
 <key>CFBundleDisplayName</key><string>PlaySync</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.6.1</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>0.7.0</string>
+<key>CFBundleVersion</key><string>8</string>
 <key>PlaySyncReleaseChannel</key><string>beta</string>
 <key>CFBundleIconFile</key><string>PlaySync.icns</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>

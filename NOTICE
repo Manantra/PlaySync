@@ -3,7 +3,8 @@ PlaySync is distributed under GPL-3.0-or-later. See LICENSE.
 The PS5 payload is built with the PS5 Payload SDK:
 https://github.com/ps5-payload-dev/sdk
 The SDK is primarily GPL-3.0-or-later, with BSD-licensed FreeBSD headers
-and other exceptions identified in its source. The SDK is not vendored here.
+and other exceptions identified in its source. The SDK is not vendored in the repository. The optional pinned payload
+bundle includes the exact SDK source archive and its original notices.
 
 Game metadata can be supplied by PlayStation title services,
 PROSPEROPatches and ORBISPatches. These services are not part of PlaySync.
