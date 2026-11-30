@@ -43,4 +43,20 @@ final class UpdateTests: XCTestCase {
         try Data("abc".utf8).write(to: file)
         XCTAssertEqual(try UpdateChecker.sha256(file), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     }
+    func testVerifiedInstallerRejectsChangedOrMissingFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let image = root.appendingPathComponent("PlaySync.dmg")
+        let link = root.appendingPathComponent("link.dmg")
+        try Data("original".utf8).write(to: image)
+        let digest = try UpdateChecker.sha256(image)
+        XCTAssertTrue(UpdateChecker.verifiedInstaller(image, digest: digest))
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: image)
+        XCTAssertFalse(UpdateChecker.verifiedInstaller(link, digest: digest))
+        try Data("modified".utf8).write(to: image)
+        XCTAssertFalse(UpdateChecker.verifiedInstaller(image, digest: digest))
+        try FileManager.default.removeItem(at: image)
+        XCTAssertFalse(UpdateChecker.verifiedInstaller(image, digest: digest))
+    }
 }

@@ -72,3 +72,7 @@
 "Update available: %@" = "Update verfügbar: %@";
 "Version %@" = "Version %@";
 "Waiting for game" = "Warte auf ein Spiel";
+"Installer verified. Open it to install the update." = "Installer geprüft. Öffne ihn, um das Update zu installieren.";
+"Open verified installer" = "Geprüften Installer öffnen";
+"Installer opened. Quit PlaySync before replacing the app in Applications." = "Installer geöffnet. Beende PlaySync, bevor du die App im Programme-Ordner ersetzt.";
+"Could not open the installer. Show it in Finder instead." = "Installer konnte nicht geöffnet werden. Zeige ihn stattdessen im Finder an.";

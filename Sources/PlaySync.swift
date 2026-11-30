@@ -310,7 +310,10 @@ struct MenuContent: View {
             }.disabled(updates.downloading)
         }
         if let message = updates.message { Text(message) }
-        if updates.downloaded != nil { Button(L10n.text("Show verified installer in Finder")) { updates.openDownloaded() } }
+        if updates.downloaded != nil {
+            Button(L10n.text("Open verified installer")) { updates.openInstaller() }
+            Button(L10n.text("Show verified installer in Finder")) { updates.openDownloaded() }
+        }
         Button(L10n.text("Quit PlaySync")) { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }
@@ -455,7 +458,10 @@ struct ContentView: View {
             }
             if let message = updates.message { Text(message).font(.caption).foregroundStyle(.secondary) }
             if updates.downloaded != nil {
-                Button(L10n.text("Show verified installer in Finder")) { updates.openDownloaded() }
+                VStack(alignment: .leading, spacing: 8) {
+                    Button(L10n.text("Open verified installer")) { updates.openInstaller() }
+                    Button(L10n.text("Show verified installer in Finder")) { updates.openDownloaded() }
+                }
             }
             if let note = session.note { Label(note, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary) }
             if let error = session.error {

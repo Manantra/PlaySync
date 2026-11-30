@@ -72,3 +72,7 @@
 "Update available: %@" = "Update available: %@";
 "Version %@" = "Version %@";
 "Waiting for game" = "Waiting for game";
+"Installer verified. Open it to install the update." = "Installer verified. Open it to install the update.";
+"Open verified installer" = "Open verified installer";
+"Installer opened. Quit PlaySync before replacing the app in Applications." = "Installer opened. Quit PlaySync before replacing the app in Applications.";
+"Could not open the installer. Show it in Finder instead." = "Could not open the installer. Show it in Finder instead.";

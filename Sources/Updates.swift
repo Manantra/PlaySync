@@ -95,8 +95,6 @@ final class UpdateChecker: ObservableObject {
         checking = true
         message = nil
         available = nil
-        downloaded = nil
-        downloadedDigest = nil
         defer { checking = false }
 
         do {
@@ -138,6 +136,13 @@ final class UpdateChecker: ObservableObject {
         guard fields.count == 2, fields[1] == filename, fields[0].count == 64,
               fields[0].allSatisfy({ "0123456789abcdefABCDEF".contains($0) }) else { return nil }
         return fields[0].lowercased()
+    }
+
+    nonisolated static func verifiedInstaller(_ url: URL, digest: String) -> Bool {
+        guard url.isFileURL, url.pathExtension.lowercased() == "dmg",
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink == false else { return false }
+        return (try? sha256(url)) == digest
     }
 
     nonisolated static func sha256(_ url: URL) throws -> String {
@@ -189,18 +194,35 @@ final class UpdateChecker: ObservableObject {
             try quarantined.setResourceValues(values)
             downloaded = destination
             downloadedDigest = expected
-            message = L10n.text("Installer verified. Show it in Finder to install the update.")
+            message = L10n.text("Installer verified. Open it to install the update.")
         } catch {
             message = L10n.text("Download or integrity check failed. No update was installed.")
         }
     }
 
-    func openDownloaded() {
-        guard let downloaded, let downloadedDigest, (try? Self.sha256(downloaded)) == downloadedDigest else {
+    private func checkedDownloaded() -> URL? {
+        guard let downloaded, let downloadedDigest,
+              Self.verifiedInstaller(downloaded, digest: downloadedDigest) else {
+            downloaded = nil
+            downloadedDigest = nil
             message = L10n.text("Installer changed or is missing. Download it again.")
-            return
+            return nil
         }
-        NSWorkspace.shared.activateFileViewerSelecting([downloaded])
+        return downloaded
+    }
+
+    func openDownloaded() {
+        guard let url = checkedDownloaded() else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func openInstaller() {
+        guard let url = checkedDownloaded() else { return }
+        if NSWorkspace.shared.open(url) {
+            message = L10n.text("Installer opened. Quit PlaySync before replacing the app in Applications.")
+        } else {
+            message = L10n.text("Could not open the installer. Show it in Finder instead.")
+        }
     }
 
     func openRelease() {
