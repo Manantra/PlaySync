@@ -103,7 +103,7 @@ final class UpdateChecker: ObservableObject {
             let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
             let channel = Bundle.main.object(forInfoDictionaryKey: "PlaySyncReleaseChannel") as? String ?? "beta"
             guard let current = ReleaseVersion(installed + (channel == "beta" ? "-beta" : "")) else {
-                message = "Could not determine the installed version."
+                message = L10n.text("Could not determine the installed version.")
                 return
             }
             let endpoint = URL(string: "https://api.github.com/repos/Manantra/PlaySync/releases?per_page=30")!
@@ -116,9 +116,9 @@ final class UpdateChecker: ObservableObject {
             }
             let releases = try JSONDecoder().decode([GitHubRelease].self, from: data)
             available = Self.newestRelease(releases, after: current, includeBeta: channel == "beta")
-            message = available.map { "Update available: " + $0.tag_name } ?? "PlaySync is up to date."
+            message = available.map { L10n.format("Update available: %@", $0.tag_name) } ?? L10n.text("PlaySync is up to date.")
         } catch {
-            message = "Could not check for updates. Try again later."
+            message = L10n.text("Could not check for updates. Try again later.")
         }
     }
 
@@ -157,7 +157,7 @@ final class UpdateChecker: ObservableObject {
         downloading = true
         downloaded = nil
         downloadedDigest = nil
-        message = "Downloading and checking the installer…"
+        message = L10n.text("Downloading and checking the installer…")
         defer { downloading = false }
 
         do {
@@ -176,9 +176,9 @@ final class UpdateChecker: ObservableObject {
             }
             let panel = NSSavePanel()
             panel.nameFieldStringValue = assets.image.name
-            panel.title = "Save verified PlaySync installer"
+            panel.title = L10n.text("Save verified PlaySync installer")
             guard panel.runModal() == .OK, let destination = panel.url else {
-                message = "Download cancelled."
+                message = L10n.text("Download cancelled.")
                 return
             }
             // A user-selected destination is used only after integrity verification.
@@ -189,15 +189,15 @@ final class UpdateChecker: ObservableObject {
             try quarantined.setResourceValues(values)
             downloaded = destination
             downloadedDigest = expected
-            message = "Installer verified. Show it in Finder to install the update."
+            message = L10n.text("Installer verified. Show it in Finder to install the update.")
         } catch {
-            message = "Download or integrity check failed. No update was installed."
+            message = L10n.text("Download or integrity check failed. No update was installed.")
         }
     }
 
     func openDownloaded() {
         guard let downloaded, let downloadedDigest, (try? Self.sha256(downloaded)) == downloadedDigest else {
-            message = "Installer changed or is missing. Download it again."
+            message = L10n.text("Installer changed or is missing. Download it again.")
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([downloaded])

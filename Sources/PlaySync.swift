@@ -48,15 +48,15 @@ final class Session: ObservableObject {
             !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber }
             && UInt8($0) != nil && ($0.count == 1 || $0.first != "0")
         }) else {
-            error = "Enter a valid IPv4 address."
+            error = L10n.text("Enter a valid IPv4 address.")
             return
         }
         guard !applicationID.isEmpty, applicationID.allSatisfy({ $0.isASCII && $0.isNumber }) else {
-            error = "Enter a numeric Discord application ID."
+            error = L10n.text("Enter a numeric Discord application ID.")
             return
         }
         guard let executable = Bundle.main.url(forAuxiliaryExecutable: "presence-worker") else {
-            error = "The presence worker is missing. Build the app with scripts/build.sh."
+            error = L10n.text("The presence worker is missing. Build the app with scripts/build.sh.")
             return
         }
         shouldRetry = true
@@ -67,6 +67,7 @@ final class Session: ObservableObject {
         generation = token
         pending = Data()
         presence = nil
+        lastUpdate = nil
         error = nil
         process.executableURL = executable
         process.arguments = [host, "--interval", String(interval), "--application-id", applicationID]
@@ -89,7 +90,7 @@ final class Session: ObservableObject {
                 self.running = false
                 self.presence = nil
                 if !self.stopping {
-                    self.error = "Connection worker exited (\(process.terminationStatus)). Retrying…"
+                    self.error = L10n.format("Connection worker exited (%d). Retrying…", process.terminationStatus)
                     if self.shouldRetry {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                             guard let self, self.shouldRetry, self.generation == token,
@@ -119,7 +120,7 @@ final class Session: ObservableObject {
         guard !startupDone else { return }
         startupDone = true
         let defaults = UserDefaults.standard
-        guard defaults.object(forKey: "autoConnect") as? Bool ?? true else { return }
+        guard defaults.object(forKey: "autoConnect") == nil || defaults.bool(forKey: "autoConnect") else { return }
         let host = defaults.string(forKey: "host") ?? ""
         if !host.isEmpty {
             startSaved(host: host)
@@ -139,13 +140,13 @@ final class Session: ObservableObject {
         runTool(["discover"]) { data in
             if let found = try? JSONDecoder().decode([ConsoleDevice].self, from: data) {
                 self.devices = found
-                self.note = found.isEmpty ? "No PS5 found. Enter its IP address manually." : nil
+                self.note = found.isEmpty ? L10n.text("No PS5 found. Enter its IP address manually.") : nil
                 if found.count == 1, let device = found.first {
                     UserDefaults.standard.set(device.host, forKey: "host")
                     if connect && !self.running { self.startSaved(host: device.host) }
                 }
             } else {
-                self.error = "Discovery failed."
+                self.error = L10n.text("Discovery failed.")
             }
         }
     }
@@ -156,24 +157,24 @@ final class Session: ObservableObject {
             url = bundled
         } else {
             let picker = NSOpenPanel()
-            picker.title = "Choose the PlaySync PS5 payload"
+            picker.title = L10n.text("Choose the PlaySync PS5 payload")
             picker.canChooseFiles = true
             picker.canChooseDirectories = false
             picker.allowsMultipleSelection = false
             guard picker.runModal() == .OK, let selected = picker.url else { return }
             guard selected.pathExtension.lowercased() == "elf" else {
-                error = "Choose the PlaySync ELF payload."
+                error = L10n.text("Choose the PlaySync ELF payload.")
                 return
             }
             url = selected
         }
         runTool(["deploy", host, url.path]) { data in
             guard let result = try? JSONDecoder().decode(ToolReply.self, from: data) else {
-                self.error = "Payload loader returned an invalid response."
+                self.error = L10n.text("Payload loader returned an invalid response.")
                 return
             }
-            self.error = result.error
-            self.note = result.message
+            self.error = result.error.map { L10n.text($0) }
+            self.note = result.message.map { L10n.text($0) }
             if result.error == nil && !self.running { self.startSaved(host: host) }
         }
     }
@@ -263,8 +264,8 @@ struct PlaySync: App {
     var body: some Scene {
         Window("PlaySync", id: "main") {
             ContentView(session: delegate.session, updates: delegate.updates, loginItem: delegate.loginItem)
-                .frame(width: 420)
-                .padding(24)
+                .frame(width: 480)
+                .padding(22)
         }
         .windowResizability(.contentSize)
 
@@ -291,26 +292,26 @@ struct MenuContent: View {
     @ObservedObject var updates: UpdateChecker
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Text(session.presence?.title ?? (session.running ? "Waiting for game" : "Not connected"))
-        Button("Open PlaySync") {
+        Text(session.presence?.title ?? (session.running ? L10n.text("Waiting for game") : L10n.text("Not connected")))
+        Button(L10n.text("Open PlaySync")) {
             NSApp.activate(ignoringOtherApps: true)
             openWindow(id: "main")
         }
         if session.running {
-            Button("Disconnect") { session.stop() }.disabled(session.stopping)
+            Button(L10n.text("Disconnect")) { session.stop() }.disabled(session.stopping)
         }
         Divider()
-        Button(updates.checking ? "Checking for Updates…" : "Check for Updates…") {
+        Button(updates.checking ? L10n.text("Checking for Updates…") : L10n.text("Check for Updates…")) {
             Task { await updates.check() }
         }.disabled(updates.checking)
         if let release = updates.available {
-            Button(updates.downloading ? "Downloading…" : "Download " + release.tag_name) {
+            Button(updates.downloading ? L10n.text("Downloading…") : L10n.format("Download %@", release.tag_name)) {
                 Task { await updates.download() }
             }.disabled(updates.downloading)
         }
         if let message = updates.message { Text(message) }
-        if updates.downloaded != nil { Button("Show verified installer in Finder") { updates.openDownloaded() } }
-        Button("Quit PlaySync") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        if updates.downloaded != nil { Button(L10n.text("Show verified installer in Finder")) { updates.openDownloaded() } }
+        Button(L10n.text("Quit PlaySync")) { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }
 
@@ -328,111 +329,162 @@ struct ContentView: View {
     @State private var confirmLoad = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 14) {
-                artwork
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(session.presence?.title ?? "PlaySync")
-                        .font(.title2.weight(.semibold))
-                        .lineLimit(2)
-                    if let id = session.presence?.titleID {
-                        Text(id).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    } else {
-                        Text("PlayStation activity for Discord").foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("PlaySync").font(.headline)
+                Spacer()
+                Text(L10n.format("Version %@", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                sectionTitle("NOW PLAYING")
+                HStack(spacing: 18) {
+                    artwork
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(session.presence?.title ?? L10n.text(session.presence?.console == true ? "No game running" : "Ready to play"))
+                            .font(.title2.weight(.semibold))
+                            .lineLimit(2)
+                        if let id = session.presence?.titleID {
+                            Text(id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        } else {
+                            Text(L10n.text("PlayStation activity for Discord")).font(.callout).foregroundStyle(.secondary)
+                        }
+                        if let start = session.presence?.startedAt {
+                            Label {
+                                Text(Date(timeIntervalSince1970: start), style: .timer)
+                                    .font(.system(.body, design: .monospaced))
+                            } icon: {
+                                Image(systemName: "clock").foregroundStyle(.secondary)
+                            }
+                        }
                     }
-                    if let start = session.presence?.startedAt {
-                        Text(Date(timeIntervalSince1970: start), style: .timer)
-                            .font(.system(.body, design: .monospaced))
-                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
             }
-            Divider()
-            HStack(spacing: 20) {
-                status("PlayStation", connected: session.presence?.console == true)
-                status("Discord", connected: session.presence?.discord == true)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(LinearGradient(colors: [Color.indigo.opacity(0.19), Color.cyan.opacity(0.06)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Console IP address").font(.subheadline.weight(.medium))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.secondary.opacity(0.15)) }
+
+            VStack(alignment: .leading, spacing: 10) {
+                sectionTitle("CONNECTIONS")
+                HStack(spacing: 10) {
+                    status("PlayStation", icon: "gamecontroller", connected: session.presence?.console == true)
+                    status("Discord", icon: "bubble.left.and.bubble.right", connected: session.presence?.discord == true)
+                }
+                if let last = session.lastUpdate, session.running {
+                    HStack {
+                        Text(L10n.text("Last response"))
+                        Spacer()
+                        Text(last, style: .time).monospacedDigit()
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                sectionTitle("CONSOLE")
+                Text(L10n.text("Console IP address")).font(.caption).foregroundStyle(.secondary)
                 HStack {
                     TextField("192.168.1.50", text: $host)
                         .textFieldStyle(.roundedBorder)
                         .disabled(session.running)
-                    Button("Find PS5") { session.scan() }.disabled(session.running || session.busy)
+                    Button(L10n.text("Find PS5")) { session.scan() }
+                        .disabled(session.running || session.busy)
                 }
                 if !session.devices.isEmpty && !session.running {
                     ForEach(session.devices) { device in
                         Button { host = device.host } label: {
                             HStack {
+                                Image(systemName: "gamecontroller")
                                 Text(device.name)
                                 Spacer()
                                 Text(device.host + " · " + device.firmware).foregroundStyle(.secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
+                            }.font(.callout)
+                        }.buttonStyle(.plain)
                     }
                 }
                 HStack {
-                    Button("Load Payload…") { confirmLoad = true }
+                    Button(L10n.text("Load Payload…")) { confirmLoad = true }
                         .disabled(host.isEmpty || session.busy || session.presence?.console == true)
                     if session.busy { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Text(L10n.text(Bundle.main.url(forResource: "PlaySync", withExtension: "elf") != nil ? "Bundled payload" : "Choose payload file"))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Toggle("Connect automatically on launch", isOn: $autoConnect)
-                Toggle("Open at Login", isOn: Binding(
-                    get: { loginItem.status == .enabled || loginItem.status == .requiresApproval },
-                    set: { loginItem.setEnabled($0) }
-                ))
-                if loginItem.status == .requiresApproval {
-                    Button("Approve in System Settings…") { loginItem.openSettings() }
-                }
-                if let message = loginItem.message {
-                    Text(message).font(.caption).foregroundStyle(.secondary)
-                }
-                Toggle("Automatically check for updates", isOn: $automaticUpdateChecks)
-                if let release = updates.available {
-                    Button(updates.downloading ? "Downloading…" : "Download " + release.tag_name) {
-                Task { await updates.download() }
-            }.disabled(updates.downloading)
-                }
-                if let message = updates.message { Text(message).font(.caption).foregroundStyle(.secondary) }
-                if updates.downloaded != nil { Button("Show verified installer in Finder") { updates.openDownloaded() } }
-                DisclosureGroup("Advanced", isExpanded: $advanced) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Stepper("Refresh every \(interval) seconds", value: $interval, in: 2...30)
-                        TextField("Discord application ID", text: $applicationID)
-                        TextField("Custom IPC socket (optional)", text: $socket)
+            }.padding(14)
+                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+
+            DisclosureGroup(L10n.text("Settings"), isExpanded: $advanced) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle(L10n.text("Connect automatically on launch"), isOn: $autoConnect)
+                    Toggle(L10n.text("Open at Login"), isOn: Binding(
+                        get: { loginItem.status == .enabled || loginItem.status == .requiresApproval },
+                        set: { loginItem.setEnabled($0) }
+                    ))
+                    if loginItem.status == .requiresApproval {
+                        Button(L10n.text("Approve in System Settings…")) { loginItem.openSettings() }
                     }
-                    .padding(.top, 8)
-                    .disabled(session.running)
-                }
+                    if let message = loginItem.message {
+                        Text(message).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Toggle(L10n.text("Automatically check for updates"), isOn: $automaticUpdateChecks)
+                    Button(updates.checking ? L10n.text("Checking for Updates…") : L10n.text("Check for Updates…")) {
+                        Task { await updates.check() }
+                    }.disabled(updates.checking || updates.downloading)
+                    DisclosureGroup(L10n.text("Advanced")) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Stepper(L10n.format("Refresh every %d seconds", interval), value: $interval, in: 2...30)
+                            TextField(L10n.text("Discord application ID"), text: $applicationID)
+                            TextField(L10n.text("Custom IPC socket (optional)"), text: $socket)
+                        }.padding(.top, 6).disabled(session.running)
+                    }
+                }.padding(.top, 10)
             }
-            if let note = session.note { Text(note).font(.callout).foregroundStyle(.secondary) }
+            .padding(14)
+            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+
+            if let release = updates.available {
+                Button(updates.downloading ? L10n.text("Downloading…") : L10n.format("Download %@", release.tag_name)) {
+                    Task { await updates.download() }
+                }.disabled(updates.downloading)
+            }
+            if let message = updates.message { Text(message).font(.caption).foregroundStyle(.secondary) }
+            if updates.downloaded != nil {
+                Button(L10n.text("Show verified installer in Finder")) { updates.openDownloaded() }
+            }
+            if let note = session.note { Label(note, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary) }
             if let error = session.error {
-                Text(error).foregroundStyle(.red).font(.callout)
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.callout)
             }
             HStack {
-                Text(session.stopping ? "Disconnecting…" :
-                     session.running ? (session.presence == nil ? "Connecting…" : "Monitoring") : "Disconnected")
+                Text(session.stopping ? L10n.text("Disconnecting…") :
+                     session.running ? (session.presence == nil ? L10n.text("Connecting…") : L10n.text("Monitoring")) : L10n.text("Disconnected"))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button(session.running ? "Disconnect" : "Connect") {
+                Button(session.running ? L10n.text("Disconnect") : L10n.text("Connect")) {
                     if session.running { session.stop() }
                     else {
                         session.start(host: host.trimmingCharacters(in: .whitespacesAndNewlines),
                                       interval: interval, applicationID: applicationID, socket: socket)
                     }
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(session.stopping)
             }
         }
         .onAppear { loginItem.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in loginItem.refresh() }
-        .confirmationDialog("Load the payload onto your PS5?", isPresented: $confirmLoad, titleVisibility: .visible) {
-            Button("Load Payload") { session.loadPayload(host: host.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog(L10n.text("Load the payload onto your PS5?"), isPresented: $confirmLoad, titleVisibility: .visible) {
+            Button(L10n.text("Load Payload")) { session.loadPayload(host: host.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            Button(L10n.text("Cancel"), role: .cancel) {}
         } message: {
-            Text("Only load it on your own jailbroken console. Firmware compatibility is not guaranteed. An incompatible payload may crash the console.")
+            Text(L10n.text("Only load it on your own jailbroken console. Firmware compatibility is not guaranteed. An incompatible payload may crash the console."))
         }
     }
 
@@ -446,18 +498,34 @@ struct ContentView: View {
                 } placeholder: { Color.clear }
             }
         }
-        .frame(width: 78, height: 78)
+        .frame(width: 96, height: 96)
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    private func status(_ name: String, connected: Bool) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(connected ? Color.green : Color.secondary.opacity(0.5))
-                .frame(width: 8, height: 8)
-            Text(name).font(.callout)
-            Text(connected ? "Connected" : "Offline")
-                .font(.caption).foregroundStyle(.secondary)
+    private func sectionTitle(_ key: String) -> some View {
+        Text(L10n.text(key))
+            .font(.caption2.weight(.semibold))
+            .tracking(1.1)
+            .foregroundStyle(.secondary)
+    }
+
+    private func status(_ name: String, icon: String, connected: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.title3).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.callout.weight(.medium))
+                HStack(spacing: 5) {
+                    Circle().fill(connected ? Color.green : Color.secondary.opacity(0.5))
+                        .frame(width: 7, height: 7)
+                    Text(L10n.text(connected ? "Connected" : "Offline"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .combine)
     }
 }

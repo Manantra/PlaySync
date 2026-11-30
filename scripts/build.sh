@@ -35,6 +35,9 @@ elif [[ "${INCLUDE_NATIVE_PAYLOAD:-0}" == 1 ]]; then
   cp payload/PlaySync.elf "$app/Contents/Resources/PlaySync.elf"
 fi
 cp LICENSE NOTICE "$app/Contents/Resources/"
+for lang in en de; do
+  ditto "Localization/$lang.lproj" "$app/Contents/Resources/$lang.lproj"
+done
 cp assets/playsync.svg "$app/Contents/Resources/"
 swift scripts/icon.swift "$app/Contents/Resources/PlaySync.icns"
 cat > "$app/Contents/Info.plist" <<'PLIST'
@@ -43,11 +46,13 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>PlaySync</string>
 <key>CFBundleIdentifier</key><string>io.github.manantra.playsync</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>de</string></array>
 <key>CFBundleName</key><string>PlaySync</string>
 <key>CFBundleDisplayName</key><string>PlaySync</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.7.0</string>
-<key>CFBundleVersion</key><string>8</string>
+<key>CFBundleShortVersionString</key><string>0.7.1</string>
+<key>CFBundleVersion</key><string>9</string>
 <key>PlaySyncReleaseChannel</key><string>beta</string>
 <key>CFBundleIconFile</key><string>PlaySync.icns</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
