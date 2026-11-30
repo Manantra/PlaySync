@@ -79,6 +79,20 @@ class AuthProtocolTests(unittest.TestCase):
                     self.assertNotEqual(server1, server2)
                     second.sendall(b"PROOF2 " + old.hex().encode() + b"\n")
                     self.assertEqual(second.recv(1), b"")
+                for request in (b"AUTH2 invalid STATUS\n", b"AUTH2 " + b"0"*64 + b" QUIT\n",
+                                b"AUTH2 " + b"x"*200 + b"\n", b"AUTH2 \x00\n"):
+                    with socket.create_connection(("127.0.0.1", port), timeout=2) as conn:
+                        conn.sendall(request)
+                        try:
+                            conn.shutdown(socket.SHUT_WR)
+                            self.assertEqual(conn.recv(1), b"")
+                        except ConnectionResetError:
+                            # Unread invalid bytes may cause TCP reset on close.
+                            pass
+                with socket.create_connection(("127.0.0.1", port), timeout=3) as conn:
+                    start = time.monotonic()
+                    self.assertEqual(conn.recv(1), b"")
+                    self.assertLess(time.monotonic()-start, 2)
                 self.assertIsNotNone(read_authenticated("127.0.0.1", "STATUS", key, port)[0])
             finally:
                 process.terminate()

@@ -25,6 +25,11 @@ jobs:
         run: |
           ./scripts/prepare-payload-bundle.sh
           echo "f7c6aa1d6eb5cacb7c050bf1e4dce0f488e49a2cf614e49ba3e4727542ad7ddf  .build/payload-bundle/PlaySync.elf" | shasum -a 256 -c
+      - name: Compile experimental authenticated payload (not distributed)
+        run: |
+          ./scripts/build-payload.sh auth-test-build
+          test -s payload/PlaySync-auth-test.elf
+          echo "f7c6aa1d6eb5cacb7c050bf1e4dce0f488e49a2cf614e49ba3e4727542ad7ddf  payload/PlaySync.elf" | shasum -a 256 -c
       - uses: actions/upload-artifact@v4
         with:
           name: PlaySync-payload-bundle

@@ -45,7 +45,9 @@ denial of service or traffic analysis. Keep both services and the ELF
 loader on a trusted LAN. The existing v1 service remains unauthenticated.
 
 The macOS host simulation covers valid requests, wrong keys, replay,
-tampering, v1 rejection and invalid key files. The PS5 cross-build
+tampering, v1 rejection, invalid key files, malformed and oversized
+frames, incomplete responses, idle connections and recovery after invalid
+requests. The PS5 cross-build
 has succeeded, but kernel entropy, file permissions and the entire
 protocol still need validation on physical hardware.
 
@@ -56,3 +58,6 @@ Monocypher 4.0.3, commit
 in `vendor/`. Upstream: https://github.com/LoupVaillant/Monocypher.
 It is dual-licensed BSD-2-Clause or CC0-1.0; original notices are
 retained. Python uses its standard-library hashlib implementation.
+
+The CI pipeline also compiles the experimental ELF separately. It is not
+included in release artifacts.
