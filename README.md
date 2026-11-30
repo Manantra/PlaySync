@@ -6,7 +6,7 @@
 
 A macOS menu bar app that shows what you're playing on your PS5 in Discord.
 
-PlaySync reads the current game from a compatible payload on your console. It looks up the title and artwork, tracks the session time, and updates Discord through its local desktop IPC connection. No Discord bot or account token is needed.
+PlaySync reads the current game from a compatible payload on your console. Game metadata is resolved independently of console polling; incomplete lookups are retried with bounded backoff, preserving the session timer. It looks up the title and artwork, tracks the session time, and updates Discord through its local desktop IPC connection. No Discord bot or account token is needed.
 
 Starting with 0.7.1, the app follows the macOS preferred language (English or German). Other languages fall back to English.
 
