@@ -9,7 +9,24 @@ permissions:
   contents: read
 
 jobs:
+  payload:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross compiler
+        run: |
+          if ! brew list --versions llvm@18 >/dev/null; then brew install llvm@18; fi
+      - name: Build and verify hardware-tested payload
+        run: |
+          ./scripts/prepare-payload-bundle.sh
+          echo "f7c6aa1d6eb5cacb7c050bf1e4dce0f488e49a2cf614e49ba3e4727542ad7ddf  .build/payload-bundle/PlaySync.elf" | shasum -a 256 -c
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlaySync-payload-bundle
+          path: .build/payload-bundle/
+          if-no-files-found: error
   build:
+    needs: payload
     strategy:
       fail-fast: false
       matrix:
@@ -30,12 +47,17 @@ jobs:
         run: uv run python -m unittest discover -s tests -v
       - name: Swift tests
         run: swift test
+      - uses: actions/download-artifact@v4
+        with:
+          name: PlaySync-payload-bundle
+          path: .build/payload-bundle
       - name: Build application
-        run: ./scripts/build.sh
+        run: PLAYSYNC_PAYLOAD_BUNDLE="$PWD/.build/payload-bundle" ./scripts/build.sh
       - name: Verify
         run: |
           codesign --verify --deep --strict dist/PlaySync.app
-          test ! -e dist/PlaySync.app/Contents/Resources/PlaySync.elf
+          echo "f7c6aa1d6eb5cacb7c050bf1e4dce0f488e49a2cf614e49ba3e4727542ad7ddf  dist/PlaySync.app/Contents/Resources/PlaySync.elf" | shasum -a 256 -c
+          (cd dist/PlaySync.app/Contents/Resources/PayloadSources && shasum -a 256 -c SHA256SUMS)
           test "$(lipo -archs dist/PlaySync.app/Contents/MacOS/PlaySync)" = "${{ matrix.arch }}"
           test "$(lipo -archs dist/PlaySync.app/Contents/MacOS/presence-worker)" = "${{ matrix.arch }}"
           ditto -c -k --keepParent dist/PlaySync.app "dist/PlaySync-${{ matrix.arch }}.zip"

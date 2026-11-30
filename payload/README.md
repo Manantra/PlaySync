@@ -42,8 +42,7 @@ on firmware 11.40; compatibility with other versions is unverified.
 The timed 1.1.0 build using SDK v0.39 passed on firmware 11.40:
 status, metadata, unknown-command rejection, one-second idle request
 timeout, coexistence with the original service and automatic shutdown
-were verified. The permanent 1.1.0 ELF and IP restriction are not yet
-hardware-tested.
+were verified. The permanent 1.1.0 ELF was also tested on firmware 11.40, including idle and active game states, metadata, timer, and invalid/idle requests. The optional IP restriction has only been tested with the host-side simulation.
 
 For a separate hardware smoke test, run `./scripts/build-payload.sh test-build`
 from the project root. It produces `payload/PlaySync-test.elf` on port 8002,

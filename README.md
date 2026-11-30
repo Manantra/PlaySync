@@ -38,7 +38,7 @@ Only approve a build you trust.
 3. Use **Find PS5** or enter the console's IPv4 address.
 4. Click **Connect**. The app will retry if the console or Discord is unavailable.
 
-If you have built the PlaySync ELF file, **Load Payload…** lets you select it and send it to your console's existing ELF loader. Only load files you trust and that support your firmware. A mismatched payload can crash the console.
+With 0.7, **Load Payload…** uses the included ELF and sends it to your console's existing ELF loader after confirmation. Earlier versions require selecting a separately built ELF file. Only load files you trust and that support your firmware. A mismatched payload can crash the console.
 
 Close the window to keep the app running in the menu bar. In PlaySync 0.6, **Open at Login** is optional and managed by macOS. **Automatically check for updates** optionally checks the public GitHub releases when the app starts. Manual checks are available in the menu bar; updates are downloaded manually. The development version can select the native installer, verify its published SHA-256 checksum and save it to a user-selected location. Installation remains manual. Neither option is enabled automatically. Disconnect or quit to clear its activity. The application ID and Discord IPC socket can be changed in Advanced settings.
 
@@ -78,7 +78,7 @@ SDK release v0.39 on macOS, install `llvm@18` via Homebrew and run:
 ```
 
 The script verifies the SDK archive against its SHA-256 digest. The permanent pinned SDK build has compiled successfully.
-The original hardware-tested build used a locally installed SDK. A separate timed 1.1.0 test build using pinned SDK v0.39 has now passed on firmware 11.40. The permanent 1.1.0 binary still needs its own hardware test.
+The original hardware-tested build used a locally installed SDK. A separate timed 1.1.0 test build using pinned SDK v0.39 has now passed on firmware 11.40. The permanent 1.1.0 binary was then tested on firmware 11.40, including idle state, game detection, metadata and the session timer.
 
 For a local build that bundles a payload built with your configured SDK:
 
@@ -94,8 +94,7 @@ source archive:
 PLAYSYNC_PAYLOAD_BUNDLE="$PWD/.build/payload-bundle" ./scripts/build.sh
 ```
 
-This path is reserved for the candidate pending the permanent payload test.
-The currently published macOS builds do not contain the ELF binary. See
+The 0.7 build pipeline bundles the hardware-tested ELF and SDK source on both Mac architectures, verifying its exact SHA-256 digest. Versions 0.6.1 and earlier do not contain the ELF binary. See
 [the protocol reference](payload/README.md) for details. PlaySync 0.5 and later
 use port 8001 exclusively.
 
