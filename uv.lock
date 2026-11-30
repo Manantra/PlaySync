@@ -43,7 +43,7 @@ wheels = [
 
 [[package]]
 name = "playsync"
-version = "0.7.3"
+version = "0.7.4"
 source = { virtual = "." }
 
 [package.dev-dependencies]

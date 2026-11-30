@@ -11,13 +11,17 @@ struct ReleaseVersion: Comparable {
 
     init?(_ tag: String) {
         let clean = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-        let parts = clean.split(separator: "-", maxSplits: 1)
-        let components = parts.first?.split(separator: ".", omittingEmptySubsequences: false) ?? []
-        guard components.count == 3 else { return nil }
+        let beta = clean.hasSuffix("-beta")
+        let version = beta ? String(clean.dropLast(5)) : clean
+        let components = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard components.count == 3, components.allSatisfy({
+            !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber }
+            && ($0.count == 1 || $0.first != "0")
+        }) else { return nil }
         let values = components.compactMap { Int($0) }
-        guard values.count == 3, values.allSatisfy({ $0 >= 0 }) else { return nil }
+        guard values.count == 3 else { return nil }
         numbers = values
-        prerelease = parts.count > 1
+        prerelease = beta
     }
 
     static func < (lhs: Self, rhs: Self) -> Bool {
@@ -51,22 +55,28 @@ struct GitHubRelease: Decodable {
 
     func installer(arch: String) -> (image: ReleaseAsset, checksum: ReleaseAsset)? {
         guard ["arm64", "x86_64"].contains(arch),
-              let version = ReleaseVersion(tag_name), safeURL != nil else { return nil }
+              let version = ReleaseVersion(tag_name), version.prerelease == prerelease, !draft, safeURL != nil else { return nil }
         let name = "PlaySync-" + version.numbers.map(String.init).joined(separator: ".") + "-" + arch + ".dmg"
         func valid(_ asset: ReleaseAsset, name: String, maxSize: Int) -> Bool {
             let url = asset.browser_download_url
             return asset.name == name && asset.size > 0 && asset.size <= maxSize &&
                 url.scheme == "https" && url.host == "github.com" && url.user == nil &&
+                url.password == nil && url.port == nil && url.query == nil && url.fragment == nil &&
                 url.path == "/Manantra/PlaySync/releases/download/" + tag_name + "/" + name
         }
-        guard let image = assets.first(where: { valid($0, name: name, maxSize: 200 * 1024 * 1024) }),
-              let checksum = assets.first(where: { valid($0, name: name + ".sha256", maxSize: 4096) }) else { return nil }
+        let images = assets.filter { $0.name == name }
+        let checksums = assets.filter { $0.name == name + ".sha256" }
+        guard images.count == 1, checksums.count == 1,
+              let image = images.first, let checksum = checksums.first,
+              valid(image, name: name, maxSize: 200 * 1024 * 1024),
+              valid(checksum, name: name + ".sha256", maxSize: 4096) else { return nil }
         return (image, checksum)
     }
 
     var safeURL: URL? {
         guard html_url.scheme == "https", html_url.host == "github.com",
-              html_url.user == nil, html_url.path == "/Manantra/PlaySync/releases/tag/" + tag_name else { return nil }
+              html_url.user == nil, html_url.password == nil, html_url.port == nil,
+              html_url.query == nil, html_url.fragment == nil, html_url.path == "/Manantra/PlaySync/releases/tag/" + tag_name else { return nil }
         return html_url
     }
 }
@@ -80,9 +90,9 @@ final class UpdateChecker: ObservableObject {
     private var downloadedDigest: String?
     @Published private(set) var message: String?
 
-    nonisolated static func newestRelease(_ releases: [GitHubRelease], after current: ReleaseVersion, includeBeta: Bool) -> GitHubRelease? {
+    nonisolated static func newestRelease(_ releases: [GitHubRelease], after current: ReleaseVersion, includeBeta: Bool, arch: String) -> GitHubRelease? {
         releases
-            .filter { !$0.draft && $0.safeURL != nil && (includeBeta || !$0.prerelease) }
+            .filter { (includeBeta || !$0.prerelease) && $0.installer(arch: arch) != nil }
             .compactMap { release -> (ReleaseVersion, GitHubRelease)? in
                 guard let version = ReleaseVersion(release.tag_name), version > current else { return nil }
                 return (version, release)
@@ -113,7 +123,7 @@ final class UpdateChecker: ObservableObject {
                 throw URLError(.badServerResponse)
             }
             let releases = try JSONDecoder().decode([GitHubRelease].self, from: data)
-            available = Self.newestRelease(releases, after: current, includeBeta: channel == "beta")
+            available = Self.newestRelease(releases, after: current, includeBeta: channel == "beta", arch: Self.architecture)
             message = available.map { L10n.format("Update available: %@", $0.tag_name) } ?? L10n.text("PlaySync is up to date.")
         } catch {
             message = L10n.text("Could not check for updates. Try again later.")
@@ -166,14 +176,24 @@ final class UpdateChecker: ObservableObject {
         defer { downloading = false }
 
         do {
-            let (checksum, checksumResponse) = try await URLSession.shared.data(from: assets.checksum.browser_download_url)
+            let (checksumBytes, checksumResponse) = try await URLSession.shared.bytes(from: assets.checksum.browser_download_url)
             guard (checksumResponse as? HTTPURLResponse)?.statusCode == 200,
+                  checksumResponse.url?.scheme == "https" else {
+                throw URLError(.badServerResponse)
+            }
+            var checksum = Data()
+            for try await byte in checksumBytes {
+                guard checksum.count < assets.checksum.size else { throw URLError(.dataLengthExceedsMaximum) }
+                checksum.append(byte)
+            }
+            guard checksum.count == assets.checksum.size,
                   let expected = Self.expectedDigest(checksum, filename: assets.image.name) else {
                 throw URLError(.cannotDecodeContentData)
             }
             let (temp, imageResponse) = try await URLSession.shared.download(from: assets.image.browser_download_url)
             defer { try? FileManager.default.removeItem(at: temp) }
             guard (imageResponse as? HTTPURLResponse)?.statusCode == 200,
+                  imageResponse.url?.scheme == "https",
                   let size = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   size == assets.image.size,
                   try Self.sha256(temp) == expected else {

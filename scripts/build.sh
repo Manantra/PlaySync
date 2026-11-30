@@ -51,8 +51,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>PlaySync</string>
 <key>CFBundleDisplayName</key><string>PlaySync</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.7.3</string>
-<key>CFBundleVersion</key><string>11</string>
+<key>CFBundleShortVersionString</key><string>0.7.4</string>
+<key>CFBundleVersion</key><string>12</string>
 <key>PlaySyncReleaseChannel</key><string>beta</string>
 <key>CFBundleIconFile</key><string>PlaySync.icns</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
