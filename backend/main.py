@@ -11,6 +11,9 @@ import ipaddress
 log = logging.getLogger(__name__)
 
 PAYLOAD_PORT = NATIVE_PORT
+METADATA_RETRY_SECONDS = 60
+METADATA_RETRY_MAX_SECONDS = 900
+TITLE_CACHE_LIMIT = 128
 
 
 class PresenceClient:
@@ -25,6 +28,7 @@ class PresenceClient:
         self.synced = False
         self.discord_down = False
         self.title_cache = {}
+        self.metadata_retry = {}
 
         self.title_id: str | None = None
         self.title: TitleInfo | None = None
@@ -39,16 +43,21 @@ class PresenceClient:
         return self.ipc.connected
 
     def resolve_title(self, title_id: str) -> TitleInfo | None:
-        if title_id in self.title_cache:
+        cached = self.title_cache.get(title_id)
+        retry_at, _ = self.metadata_retry.get(title_id, (0, 0))
+        if cached is not None and cached.image_url:
             log.debug("title cache hit for %s", title_id)
-            return self.title_cache[title_id]
+            return cached
+        if time.monotonic() < retry_at:
+            return cached
 
         # 1. The game's own param.json, from the console (PS5 titles, homebrew).
         try:
             param = fetch_param(self.host, self.port, expected_title=title_id)
         except ConsoleUnreachable:
             log.warning("could not fetch title info for %s, console unreachable", title_id)
-            return None
+            self._remember_title(title_id, cached)
+            return cached
 
         info = title_from_param(param) if param is not None else None
         source = "param.json"
@@ -80,13 +89,31 @@ class PresenceClient:
                 info.image_url = icon
                 source += ", cover matched by name"
 
-        self.title_cache[title_id] = info
+        if info is None:
+            info = cached
+        self._remember_title(title_id, info)
 
         if info is None:
             log.info("no title info for %s, using the title ID", title_id)
         else:
             log.info("resolved %s -> %s (from %s)", title_id, info.name, source)
         return info
+
+    def _remember_title(self, title_id, info):
+        # Retain known names during outages, but never permanently cache
+        # an incomplete lookup. Limit both the cache and retry bookkeeping.
+        self.title_cache.pop(title_id, None)
+        self.title_cache[title_id] = info
+        if info is not None and info.image_url:
+            self.metadata_retry.pop(title_id, None)
+        else:
+            _, failures = self.metadata_retry.get(title_id, (0, 0))
+            delay = min(METADATA_RETRY_SECONDS * 2**min(failures, 4), METADATA_RETRY_MAX_SECONDS)
+            self.metadata_retry[title_id] = (time.monotonic() + delay, failures+1)
+        while len(self.title_cache) > TITLE_CACHE_LIMIT:
+            oldest = next(iter(self.title_cache))
+            del self.title_cache[oldest]
+            self.metadata_retry.pop(oldest, None)
 
     def step(self) -> None:
         # 1. What is the console doing?
@@ -117,6 +144,17 @@ class PresenceClient:
                     self.synced = False
                     self._clear_game()
                 self.previous_id = current_id
+            elif state is not None and (self.title is None or self.title.image_url is None):
+                retry_at, _ = self.metadata_retry.get(state.title_id, (0, 0))
+                if now >= retry_at:
+                    old = self.title
+                    info = self.resolve_title(state.title_id)
+                    if info is not None and info != old:
+                        self.title = info
+                        self.desired = build_activity(state, info)
+                        if self.started_at is not None:
+                            self.desired["timestamps"]["start"] = self.started_at
+                        self.synced = False
 
         except ConsoleUnreachable:
             if self.previous_id != "unreachable":
