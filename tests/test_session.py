@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from concurrent.futures import Future
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from main import PresenceClient
@@ -49,6 +50,15 @@ def start(server):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
+def inline_lookup(function, *args):
+    result = Future()
+    try:
+        result.set_result(function(*args))
+    except Exception as exc:
+        result.set_exception(exc)
+    return result
+
+
 class SessionTests(unittest.TestCase):
     def test_invalid_console_response(self):
         for value in (None, {}, {"protocol": True}, {"protocol": 1, "payload": "PlaySync", "state": "game"},
@@ -65,11 +75,11 @@ class SessionTests(unittest.TestCase):
                 start(console)
                 start(discord)
                 host, port = console.server_address
-                client = PresenceClient(host, port, path)
+                client = PresenceClient(host, port, path, submit_lookup=inline_lookup)
                 try:
                     self.assertEqual(fetch_state(host, port).elapsed, 90)
                     self.assertEqual(fetch_param(host, port)["localizedParameters"]["en-US"]["titleName"], "Test game")
-                    with patch.object(client, "resolve_title", return_value=TitleInfo("Test game", "https://example.com/cover.png")):
+                    with patch.object(client, "_lookup_title", return_value=TitleInfo("Test game", "https://example.com/cover.png")):
                         client.step()
                         state = snapshot(client)
                         self.assertTrue(state["console"])

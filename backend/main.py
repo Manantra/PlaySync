@@ -7,6 +7,8 @@ import time
 import logging
 import argparse
 import ipaddress
+from concurrent.futures import Future
+from threading import Thread
 
 log = logging.getLogger(__name__)
 
@@ -16,8 +18,24 @@ METADATA_RETRY_MAX_SECONDS = 900
 TITLE_CACHE_LIMIT = 128
 
 
+def background_lookup(function, *args):
+    """One bounded-in-flight lookup; slow network I/O must not block shutdown."""
+    future = Future()
+
+    def run():
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            future.set_result(function(*args))
+        except Exception as exc:
+            future.set_exception(exc)
+
+    Thread(target=run, daemon=True, name="playsync-metadata").start()
+    return future
+
+
 class PresenceClient:
-    def __init__(self, host: str, port: int, discord_path: str | None = None):
+    def __init__(self, host: str, port: int, discord_path: str | None = None, *, submit_lookup=background_lookup):
         self.host = host
         self.port = port
         self.ipc = DiscordIPC(APP_ID, discord_path)
@@ -29,6 +47,8 @@ class PresenceClient:
         self.discord_down = False
         self.title_cache = {}
         self.metadata_retry = {}
+        self._submit_lookup = submit_lookup
+        self._pending_lookup = None
 
         self.title_id: str | None = None
         self.title: TitleInfo | None = None
@@ -51,13 +71,19 @@ class PresenceClient:
         if time.monotonic() < retry_at:
             return cached
 
+        info = self._lookup_title(title_id)
+        info = info if info is not None else cached
+        self._remember_title(title_id, info)
+        return info
+
+    def _lookup_title(self, title_id: str) -> TitleInfo | None:
+        # Only the polling thread owns the cache and Discord state.
         # 1. The game's own param.json, from the console (PS5 titles, homebrew).
         try:
             param = fetch_param(self.host, self.port, expected_title=title_id)
         except ConsoleUnreachable:
             log.warning("could not fetch title info for %s, console unreachable", title_id)
-            self._remember_title(title_id, cached)
-            return cached
+            return None
 
         info = title_from_param(param) if param is not None else None
         source = "param.json"
@@ -90,10 +116,6 @@ class PresenceClient:
                 source += ", cover matched by name"
 
         if info is None:
-            info = cached
-        self._remember_title(title_id, info)
-
-        if info is None:
             log.info("no title info for %s, using the title ID", title_id)
         else:
             log.info("resolved %s -> %s (from %s)", title_id, info.name, source)
@@ -115,6 +137,38 @@ class PresenceClient:
             del self.title_cache[oldest]
             self.metadata_retry.pop(oldest, None)
 
+    def _collect_metadata(self):
+        if self._pending_lookup is None:
+            return
+        title_id, future = self._pending_lookup
+        if not future.done():
+            return
+        self._pending_lookup = None
+        try:
+            info = future.result()
+        except Exception as exc:
+            log.debug("metadata lookup failed for %s: %r", title_id, exc)
+            info = None
+        if info is None:
+            info = self.title_cache.get(title_id)
+        self._remember_title(title_id, info)
+
+    def _refresh_metadata(self, state: GameState):
+        self._collect_metadata()
+        cached = self.title_cache.get(state.title_id)
+        if (cached is None or cached.image_url is None) and self._pending_lookup is None:
+            retry_at, _ = self.metadata_retry.get(state.title_id, (0, 0))
+            if time.monotonic() >= retry_at:
+                self._pending_lookup = (state.title_id, self._submit_lookup(self._lookup_title, state.title_id))
+                self._collect_metadata()
+                cached = self.title_cache.get(state.title_id)
+        if cached is not None and cached != self.title:
+            self.title = cached
+            self.desired = build_activity(state, cached)
+            if self.started_at is not None:
+                self.desired["timestamps"]["start"] = self.started_at
+            self.synced = False
+
     def step(self) -> None:
         # 1. What is the console doing?
         try:
@@ -130,7 +184,7 @@ class PresenceClient:
 
             if current_id != self.previous_id or restarted:
                 if state is not None:
-                    info = self.resolve_title(state.title_id)
+                    info = self.title_cache.get(state.title_id)
                     log.info("game started: %s (%s, elapsed %ss)",
                              info.name if info else state.title_id, state.title_id, state.elapsed)
                     self.desired = build_activity(state, info)
@@ -144,17 +198,10 @@ class PresenceClient:
                     self.synced = False
                     self._clear_game()
                 self.previous_id = current_id
-            elif state is not None and (self.title is None or self.title.image_url is None):
-                retry_at, _ = self.metadata_retry.get(state.title_id, (0, 0))
-                if now >= retry_at:
-                    old = self.title
-                    info = self.resolve_title(state.title_id)
-                    if info is not None and info != old:
-                        self.title = info
-                        self.desired = build_activity(state, info)
-                        if self.started_at is not None:
-                            self.desired["timestamps"]["start"] = self.started_at
-                        self.synced = False
+            if state is not None:
+                self._refresh_metadata(state)
+            else:
+                self._collect_metadata()
 
         except ConsoleUnreachable:
             if self.previous_id != "unreachable":
@@ -194,6 +241,9 @@ class PresenceClient:
         self.started_at = None
 
     def close(self) -> None:
+        if self._pending_lookup is not None:
+            self._pending_lookup[1].cancel()
+            self._pending_lookup = None
         try:
             if self.ipc.connected:
                 self.ipc.set_activity(None)
