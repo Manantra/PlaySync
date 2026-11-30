@@ -263,11 +263,16 @@ struct PlaySync: App {
 
     var body: some Scene {
         Window("PlaySync", id: "main") {
-            ContentView(session: delegate.session, updates: delegate.updates, loginItem: delegate.loginItem)
-                .frame(width: 480)
-                .padding(22)
+            ScrollView {
+                ContentView(session: delegate.session, updates: delegate.updates, loginItem: delegate.loginItem)
+                    .frame(maxWidth: 480)
+                    .padding(22)
+                    .frame(maxWidth: .infinity)
+            }
+            .frame(minWidth: 524, minHeight: 360)
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 524, height: 680)
+        .windowResizability(.contentMinSize)
 
         MenuBarExtra {
             MenuContent(session: delegate.session, updates: delegate.updates)
