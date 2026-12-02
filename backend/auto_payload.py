@@ -12,7 +12,7 @@ RETRY_SECONDS = 30
 
 
 class AutoPayload:
-    def __init__(self, host, path, stop, *, submit=background_lookup, clock=time.monotonic):
+    def __init__(self, host, path, stop, *, submit=background_lookup, clock=time.monotonic, await_first_connection=False):
         self.host = host
         self.path = path
         self.stop = stop
@@ -23,6 +23,7 @@ class AutoPayload:
         self.paused = False
         self.sent = False
         self.message = None
+        self.await_first_connection = await_first_connection
 
     def _attempt(self):
         if self.stop.is_set():
@@ -51,6 +52,12 @@ class AutoPayload:
         return "sent", result["message"]
 
     def tick(self, reachable):
+        if self.await_first_connection:
+            if not reachable:
+                self.message = "Connect successfully once to enable automatic loading."
+                return
+            self.await_first_connection = False
+            self.message = None
         if self.pending is not None and self.pending.done():
             future, self.pending = self.pending, None
             try:

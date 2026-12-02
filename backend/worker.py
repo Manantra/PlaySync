@@ -45,6 +45,7 @@ def run():
     parser.add_argument("--application-id", default=APP_ID)
     parser.add_argument("--discord")
     parser.add_argument("--auto-payload", metavar="BUNDLED_ELF")
+    parser.add_argument("--await-first-connection", action="store_true")
     args = parser.parse_args()
     if not args.application_id.isascii() or not args.application_id.isdecimal():
         parser.error("Application ID must be numeric")
@@ -57,7 +58,8 @@ def run():
     auto_payload = None
     if args.auto_payload:
         from auto_payload import AutoPayload
-        auto_payload = AutoPayload(args.host, args.auto_payload, stop)
+        auto_payload = AutoPayload(args.host, args.auto_payload, stop,
+                                   await_first_connection=args.await_first_connection)
     client = PresenceClient(args.host, PAYLOAD_PORT, args.discord)
     client.ipc.client_id = args.application_id
     try:

@@ -34,6 +34,24 @@ class AutoPayloadTests(unittest.TestCase):
         self.auto.tick(reachable)
         self.auto.tick(reachable)
 
+    def test_first_success_required_before_automatic_loading(self):
+        auto = AutoPayload(HOST, "payload.elf", self.stop,
+                           submit=inline, clock=lambda: self.now,
+                           await_first_connection=True)
+        with patch("auto_payload.discover", return_value=[{"host": HOST, "firmware": "12.00"}]) as find, \
+             patch("auto_payload.deploy", return_value={"message": "started"}) as send:
+            for _ in range(3):
+                auto.tick(False)
+                self.now += 60
+            find.assert_not_called()
+            send.assert_not_called()
+            self.assertEqual(auto.message, "Connect successfully once to enable automatic loading.")
+            auto.tick(True)
+            send.assert_not_called()
+            auto.tick(False)
+            auto.tick(False)
+            send.assert_called_once()
+
     def test_waits_until_loader_then_does_not_repeat(self):
         with patch("auto_payload.discover", return_value=[{"host": HOST, "firmware": "11.40"}]), \
              patch("auto_payload.deploy", side_effect=[LoaderNotReady(), {"message": "started"}, {"message": "started"}]) as send:

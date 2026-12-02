@@ -35,15 +35,21 @@ final class Session: ObservableObject {
     @Published var note: String?
     @Published var lastUpdate: Date?
     @Published private(set) var autoPayloadActive = false
+    var automaticLoadingArmed: Bool {
+        autoPayloadActive && (settings.map { automaticConnection.verified(for: $0.0) } ?? false)
+    }
     private var startupDone = false
     private var shouldRetry = false
     private var settings: (String, Int, String, String)?
+    private var pendingRestart: (String, Int, String, String)?
+    private var automaticConnection = AutomaticConnection()
+    private var suppressAutomaticLoading = false
     private var worker: Process?
     private var output: Pipe?
     private var pending = Data()
     private var generation = UUID()
 
-    func start(host: String, interval: Int, applicationID: String, socket: String) {
+    func start(host: String, interval: Int, applicationID: String, socket: String, recovering: Bool = false) {
         guard worker == nil, !busy else { return }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4, parts.allSatisfy({
@@ -62,6 +68,7 @@ final class Session: ObservableObject {
             return
         }
         shouldRetry = true
+        if !recovering { suppressAutomaticLoading = false }
         settings = (host, interval, applicationID, socket)
         let process = Process()
         let pipe = Pipe()
@@ -74,10 +81,13 @@ final class Session: ObservableObject {
         process.executableURL = executable
         process.arguments = [host, "--interval", String(interval), "--application-id", applicationID]
         if !socket.isEmpty { process.arguments! += ["--discord", socket] }
-        let automaticPayload = UserDefaults.standard.string(forKey: "automaticPayloadHost") == host
+        let automaticPayload = automaticConnection.enabled(for: host) && !suppressAutomaticLoading
         let bundledPayload = Bundle.main.url(forResource: "PlaySync", withExtension: "elf")
         if automaticPayload, let bundledPayload {
             process.arguments! += ["--auto-payload", bundledPayload.path]
+            if !automaticConnection.verified(for: host) {
+                process.arguments! += ["--await-first-connection"]
+            }
         }
         process.standardOutput = pipe
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -95,21 +105,29 @@ final class Session: ObservableObject {
                 self.output = nil
                 self.worker = nil
                 self.running = false
+                let wasAutomatic = self.autoPayloadActive
                 self.autoPayloadActive = false
                 self.presence = nil
+                let restart = self.pendingRestart
+                self.pendingRestart = nil
                 if !self.stopping {
+                    // After an unexpected exit, a transmission may have
+                    // been interrupted. Recover monitoring, not ELF loading.
+                    if wasAutomatic { self.suppressAutomaticLoading = true }
                     self.error = L10n.format("Connection worker exited (%d). Retrying…", process.terminationStatus)
                     if self.shouldRetry {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                             guard let self, self.shouldRetry, self.generation == token,
                                   let (host, interval, id, socket) = self.settings else { return }
-                            self.start(host: host, interval: interval, applicationID: id, socket: socket)
+                            self.start(host: host, interval: interval, applicationID: id, socket: socket, recovering: true)
                         }
                     }
                 }
                 self.stopping = false
                 if AppDelegate.shared?.waitingToQuit == true {
                     NSApp.reply(toApplicationShouldTerminate: true)
+                } else if let (host, interval, id, socket) = restart {
+                    self.start(host: host, interval: interval, applicationID: id, socket: socket)
                 }
             }
         }
@@ -128,13 +146,29 @@ final class Session: ObservableObject {
     func startup() {
         guard !startupDone else { return }
         startupDone = true
-        let defaults = UserDefaults.standard
-        guard defaults.object(forKey: "autoConnect") == nil || defaults.bool(forKey: "autoConnect") else { return }
-        let host = defaults.string(forKey: "host") ?? ""
-        if !host.isEmpty {
+        let host = (UserDefaults.standard.string(forKey: "host") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        automaticConnection.migrateLegacy(for: host)
+        automaticConnection.invalidateIfChanged(to: host)
+        if automaticConnection.enabled(for: host) {
             startSaved(host: host)
-        } else {
-            scan(connect: true)
+        }
+    }
+
+    func setAutomaticConnection(_ enabled: Bool, host: String) {
+        guard !busy, !stopping else { return }
+        if enabled {
+            guard AutomaticConnection.privateAddress(host),
+                  Bundle.main.url(forResource: "PlaySync", withExtension: "elf") != nil else { return }
+        }
+        automaticConnection.setEnabled(enabled, for: host)
+        if let settings, running, settings.0 == host, autoPayloadActive != enabled {
+            // Restart the worker gracefully to apply its immutable options.
+            // No manual disconnect is required.
+            stop()
+            pendingRestart = settings
+        } else if enabled && !running {
+            startSaved(host: host)
         }
     }
 
@@ -151,6 +185,7 @@ final class Session: ObservableObject {
                 self.devices = found
                 self.note = found.isEmpty ? L10n.text("No PS5 found. Enter its IP address manually.") : nil
                 if found.count == 1, let device = found.first {
+                    self.automaticConnection.invalidateIfChanged(to: device.host)
                     UserDefaults.standard.set(device.host, forKey: "host")
                     if connect && !self.running { self.startSaved(host: device.host) }
                 }
@@ -161,7 +196,7 @@ final class Session: ObservableObject {
     }
 
     func loadPayload(host: String) {
-        guard !autoPayloadActive, !busy else { return }
+        guard !automaticLoadingArmed, !busy else { return }
         let url: URL
         if let bundled = Bundle.main.url(forResource: "PlaySync", withExtension: "elf") {
             url = bundled
@@ -220,6 +255,9 @@ final class Session: ObservableObject {
             pending.removeSubrange(...end)
             if let value = try? JSONDecoder().decode(Presence.self, from: line) {
                 presence = value
+                if value.console, let host = settings?.0 {
+                    automaticConnection.recordSuccess(for: host)
+                }
                 lastUpdate = Date()
                 error = nil
             }
@@ -228,6 +266,7 @@ final class Session: ObservableObject {
     }
 
     func stop() {
+        pendingRestart = nil
         shouldRetry = false
         guard let worker, !stopping else { return }
         stopping = true
@@ -491,13 +530,14 @@ struct PreferencesView: View {
     @AppStorage("interval") private var interval = 5
     @AppStorage("applicationID") private var applicationID = "1576723980004491444"
     @AppStorage("discordSocket") private var socket = ""
-    @AppStorage("autoConnect") private var autoConnect = true
-    @AppStorage("automaticPayloadHost") private var automaticPayloadHost = ""
+    @AppStorage(AutomaticConnection.authorizedKey) private var automaticConnectionHost = ""
+    @AppStorage(AutomaticConnection.verifiedKey) private var verifiedConsoleHost = ""
     @State private var confirmLoad = false
     @State private var confirmAutoLoad = false
 
     private var configuredHost: String { host.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var autoLoadEnabled: Bool { !configuredHost.isEmpty && automaticPayloadHost == configuredHost }
+    private var autoConnectEnabled: Bool { AutomaticConnection.privateAddress(configuredHost) && automaticConnectionHost == configuredHost }
+    private var verified: Bool { AutomaticConnection.privateAddress(configuredHost) && verifiedConsoleHost == configuredHost }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -525,21 +565,23 @@ struct PreferencesView: View {
                 }
                 HStack {
                     Button(L10n.text("Load Payload…")) { confirmLoad = true }
-                        .disabled(host.isEmpty || session.busy || session.autoPayloadActive || session.presence?.console == true)
+                        .disabled(host.isEmpty || session.busy || session.automaticLoadingArmed || session.presence?.console == true)
                     if session.busy { ProgressView().controlSize(.small) }
                     Spacer()
                     Text(L10n.text(Bundle.main.url(forResource: "PlaySync", withExtension: "elf") != nil ? "Bundled payload" : "Choose payload file"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Toggle(L10n.text("Load bundled payload automatically"), isOn: Binding(
-                    get: { autoLoadEnabled },
+                Toggle(L10n.text("Connect automatically to this PS5"), isOn: Binding(
+                    get: { autoConnectEnabled },
                     set: { enabled in
                         if enabled { confirmAutoLoad = true }
-                        else { automaticPayloadHost = "" }
+                        else { session.setAutomaticConnection(false, host: configuredHost) }
                     }
                 ))
-                .disabled(configuredHost.isEmpty || session.running || session.busy || Bundle.main.url(forResource: "PlaySync", withExtension: "elf") == nil)
-                Text(L10n.text("Requires an active jailbreak and compatible ELF loader. Tested on 11.40; other firmware versions are experimental. Disconnect before changing this option."))
+                .disabled(!AutomaticConnection.privateAddress(configuredHost) || session.stopping || session.busy || Bundle.main.url(forResource: "PlaySync", withExtension: "elf") == nil)
+                Text(L10n.text(verified ? "Saved PS5 — waits for the console and loader, then reconnects automatically." : "Connect successfully once. PlaySync remembers this PS5 and can reconnect automatically, including loading its payload."))
+                    .font(.caption2).foregroundStyle(.secondary)
+                Text(L10n.text("Requires an active jailbreak and compatible ELF loader. Tested on 11.40; other firmware versions are experimental."))
                     .font(.caption2).foregroundStyle(.secondary)
                 if let message = session.presence?.autoPayloadNote {
                     Text(L10n.text(message)).font(.caption).foregroundStyle(.secondary)
@@ -550,7 +592,6 @@ struct PreferencesView: View {
             VStack(alignment: .leading, spacing: 10) {
                 sectionTitle("PREFERENCES")
                 VStack(alignment: .leading, spacing: 10) {
-                    Toggle(L10n.text("Connect automatically on launch"), isOn: $autoConnect)
                     Toggle(L10n.text("Open at Login"), isOn: Binding(
                         get: { loginItem.status == .enabled || loginItem.status == .requiresApproval },
                         set: { loginItem.setEnabled($0) }
@@ -619,17 +660,15 @@ struct PreferencesView: View {
         }
         .onAppear { loginItem.refresh() }
         .onChange(of: host) { _ in
-            if !autoLoadEnabled { automaticPayloadHost = "" }
+            AutomaticConnection().invalidateIfChanged(to: configuredHost)
         }
-        .alert(L10n.text("Enable automatic payload loading?"), isPresented: $confirmAutoLoad) {
+        .alert(L10n.text("Enable automatic connection?"), isPresented: $confirmAutoLoad) {
             Button(L10n.text("Enable")) {
-                if !session.running && !session.busy && !configuredHost.isEmpty {
-                    automaticPayloadHost = configuredHost
-                }
+                session.setAutomaticConnection(true, host: configuredHost)
             }
             Button(L10n.text("Cancel"), role: .cancel) {}
         } message: {
-            Text(L10n.text("PlaySync may automatically send its bundled ELF to this configured PS5 on your trusted local network when its loader is ready, including on untested firmware. Only enable this for your own console. Firmware 11.40 is hardware-tested; other versions are experimental and an incompatible payload may crash the console."))
+            Text(L10n.text("After the first successful PlaySync connection, the app remembers this PS5 and waits for it on future launches. It may automatically load its bundled payload when the compatible ELF loader is ready, including on untested firmware. Only enable this for your own console on a trusted local network. Incompatible payloads may crash the console."))
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in loginItem.refresh() }
         .confirmationDialog(L10n.text("Load the payload onto your PS5?"), isPresented: $confirmLoad, titleVisibility: .visible) {
