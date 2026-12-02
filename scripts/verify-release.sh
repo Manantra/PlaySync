@@ -21,6 +21,11 @@ for arch in arm64 x86_64; do
     trap 'hdiutil detach "$mount" -quiet 2>/dev/null || true; rmdir "$mount" 2>/dev/null || true' EXIT
     hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$mount" -quiet
     app="$mount/PlaySync.app"
+    # Verify both the real install target and the packaged Finder design.
+    [[ -L "$mount/Applications" && "$(readlink "$mount/Applications")" == /Applications ]]
+    test -s "$mount/.DS_Store"
+    test -s "$mount/.background.tiff"
+    cmp "$mount/.VolumeIcon.icns" "$app/Contents/Resources/PlaySync.icns"
     codesign --verify --deep --strict "$app"
     [[ "$(lipo -archs "$app/Contents/MacOS/PlaySync")" == "$arch" ]]
     [[ "$(lipo -archs "$app/Contents/MacOS/presence-worker")" == "$arch" ]]

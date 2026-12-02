@@ -28,6 +28,10 @@ PlaySync is a free, open-source macOS menu bar utility. It detects your current 
 
 Actual 0.8.0 development build on macOS, with no console connected. The [earlier live game capture](docs/screenshots/playsync-macos.png) shows game detection on PS5 firmware 11.40.
 
+### Installer
+
+Starting with 0.8.4, the DMG has a custom Retina-ready Finder layout. Drag the real PlaySync app onto the Applications folder. The [installer preview](docs/screenshots/installer-preview.png) shows the design.
+
 ## Requirements
 
 - macOS 13 or later (Apple silicon and Intel builds; live testing on Apple silicon).
