@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Opt-in loading of the pinned, hardware-tested payload on one configured host."""
+import ipaddress
+import logging
+import time
+
+from console_tools import discover, deploy, LoaderNotReady
+from main import background_lookup
+
+log = logging.getLogger(__name__)
+RETRY_SECONDS = 30
+
+
+class AutoPayload:
+    def __init__(self, host, path, stop, *, submit=background_lookup, clock=time.monotonic):
+        self.host = host
+        self.path = path
+        self.stop = stop
+        self.submit = submit
+        self.clock = clock
+        self.next_check = 0
+        self.pending = None
+        self.paused = False
+        self.sent = False
+        self.message = None
+
+    def _attempt(self):
+        if self.stop.is_set():
+            return "waiting", None
+        address = ipaddress.IPv4Address(self.host)
+        if not any(address in ipaddress.IPv4Network(net) for net in
+                   ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+            return "paused", "Automatic loading requires a private LAN address."
+        try:
+            matches = [device for device in discover() if device["host"] == self.host]
+        except OSError:
+            return "waiting", "Waiting for the configured PS5."
+        if len(matches) != 1:
+            return "waiting", "Waiting for the configured PS5."
+        # Firmware is informational, not an allowlist. Opt-in includes
+        # experimental testing on unverified firmware. No discovery result
+        # for the configured PS5 means no transmission.
+        if self.stop.is_set():
+            return "waiting", None
+        try:
+            result = deploy(self.host, self.path, automatic=True, stop=self.stop)
+        except LoaderNotReady:
+            return "waiting", "Waiting for the ELF loader."
+        # Any error after entering deploy other than a confirmed pre-send
+        # condition is ambiguous. Never automatically repeat that attempt.
+        return "sent", result["message"]
+
+    def tick(self, reachable):
+        if self.pending is not None and self.pending.done():
+            future, self.pending = self.pending, None
+            try:
+                status, self.message = future.result()
+                self.paused = status == "paused"
+                self.sent = status == "sent"
+            except Exception:
+                log.exception("automatic payload loading stopped")
+                self.paused = True
+                self.message = "Automatic loading paused. Check the console before retrying."
+            self.next_check = self.clock() + RETRY_SECONDS
+        if reachable:
+            # Successful protocol response proves the service is running.
+            # Only then can another future outage be considered for loading.
+            if not self.paused:
+                self.sent = False
+                if self.pending is None:
+                    self.message = None
+            return
+        if self.stop.is_set() or self.paused or self.sent or self.pending is not None:
+            return
+        if self.clock() >= self.next_check:
+            self.message = "Checking PS5 and ELF loader…"
+            self.pending = self.submit(self._attempt)

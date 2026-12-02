@@ -76,3 +76,13 @@
 "Open verified installer" = "Open verified installer";
 "Installer opened. Quit PlaySync before replacing the app in Applications." = "Installer opened. Quit PlaySync before replacing the app in Applications.";
 "Could not open the installer. Show it in Finder instead." = "Could not open the installer. Show it in Finder instead.";
+"Load bundled payload automatically" = "Load bundled payload automatically";
+"Enable automatic payload loading?" = "Enable automatic payload loading?";
+"Enable" = "Enable";
+"Automatic loading requires a private LAN address." = "Automatic loading requires a private LAN address.";
+"Waiting for the configured PS5." = "Waiting for the configured PS5.";
+"Waiting for the ELF loader." = "Waiting for the ELF loader.";
+"Automatic loading paused. Check the console before retrying." = "Automatic loading paused. Check the console before retrying.";
+"Checking PS5 and ELF loader…" = "Checking PS5 and ELF loader…";
+"Requires an active jailbreak and compatible ELF loader. Tested on 11.40; other firmware versions are experimental. Disconnect before changing this option." = "Requires an active jailbreak and compatible ELF loader. Tested on 11.40; other firmware versions are experimental. Disconnect before changing this option.";
+"PlaySync may automatically send its bundled ELF to this configured PS5 on your trusted local network when its loader is ready, including on untested firmware. Only enable this for your own console. Firmware 11.40 is hardware-tested; other versions are experimental and an incompatible payload may crash the console." = "PlaySync may automatically send its bundled ELF to this configured PS5 on your trusted local network when its loader is ready, including on untested firmware. Only enable this for your own console. Firmware 11.40 is hardware-tested; other versions are experimental and an incompatible payload may crash the console.";

@@ -35,7 +35,16 @@ Actual 0.8.0 development build on macOS, with no console connected. The [earlier
 - The Mac and PS5 on the same local network.
 - Discord's desktop app, with activity sharing enabled.
 
-The PlaySync payload was successfully tested on PS5 firmware 11.40. Other firmware versions are unverified. The beta includes the tested PS5 ELF payload and corresponding source. Firmware versions other than 11.40 are not yet verified.
+The beta includes the tested PS5 ELF payload and corresponding source. The client does not block untested firmware versions. A compatible jailbreak and loader are required.
+
+### Firmware compatibility
+
+| Firmware | Hardware test |
+| --- | --- |
+| 11.40 | Working (payload 1.1.0) |
+| All other firmware versions | Unverified; experimental testing welcome |
+
+See [firmware compatibility](COMPATIBILITY.md) for verified results and how to submit your own test.
 
 ## Getting started
 
@@ -51,6 +60,8 @@ Only approve a build you trust.
 4. Click **Connect**. The app will retry if the console or Discord is unavailable.
 
 With 0.7, **Load Payload…** uses the included ELF and sends it to your console's existing ELF loader after confirmation. Earlier versions require selecting a separately built ELF file. Only load files you trust and that support your firmware. A mismatched payload can crash the console.
+
+The development version also offers opt-in **Load bundled payload automatically** in Settings. It waits for the configured PS5 and compatible ELF loader, does not impose a firmware allowlist, and stops on ambiguous transmission results. It does not perform the jailbreak. Automatic loading on real hardware is not yet verified.
 
 The compact main window shows your current game, session time and connection status. Open the gear button or choose Settings in the menu bar to configure the console, startup options and updates. Close the window to keep the app running in the menu bar. In PlaySync 0.6, **Open at Login** is optional and managed by macOS. **Automatically check for updates** optionally checks the public GitHub releases when the app starts. Manual checks are available in the menu bar; updates are downloaded manually. The app can select the native installer, verify its published SHA-256 checksum and save it to a user-selected location. Starting with 0.7.4, update checks only offer releases with a complete native DMG and checksum pair. The verified installer can be opened directly from the app or revealed in Finder. Quit PlaySync before replacing the installed app. The checksum is checked again before opening; this does not replace developer signing or notarization. Installation remains manual. Neither option is enabled automatically. Disconnect or quit to clear its activity. The application ID and Discord IPC socket can be changed in Advanced settings.
 

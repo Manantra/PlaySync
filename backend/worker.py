@@ -44,6 +44,7 @@ def run():
     parser.add_argument("--interval", type=int, choices=range(2, 31), default=5)
     parser.add_argument("--application-id", default=APP_ID)
     parser.add_argument("--discord")
+    parser.add_argument("--auto-payload", metavar="BUNDLED_ELF")
     args = parser.parse_args()
     if not args.application_id.isascii() or not args.application_id.isdecimal():
         parser.error("Application ID must be numeric")
@@ -53,6 +54,10 @@ def run():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
 
+    auto_payload = None
+    if args.auto_payload:
+        from auto_payload import AutoPayload
+        auto_payload = AutoPayload(args.host, args.auto_payload, stop)
     client = PresenceClient(args.host, PAYLOAD_PORT, args.discord)
     client.ipc.client_id = args.application_id
     try:
@@ -60,7 +65,11 @@ def run():
             client.step()
             if stop.is_set():
                 break
-            print(json.dumps(snapshot(client), ensure_ascii=True), flush=True)
+            state = snapshot(client)
+            if auto_payload is not None:
+                auto_payload.tick(state["console"])
+                state["autoPayloadNote"] = auto_payload.message
+            print(json.dumps(state, ensure_ascii=True), flush=True)
             stop.wait(args.interval)
     finally:
         client.close()

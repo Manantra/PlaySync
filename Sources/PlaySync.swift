@@ -21,6 +21,7 @@ struct Presence: Decodable {
     let title: String?
     let imageURL: URL?
     let startedAt: TimeInterval?
+    let autoPayloadNote: String?
 }
 
 @MainActor
@@ -33,6 +34,7 @@ final class Session: ObservableObject {
     @Published var busy = false
     @Published var note: String?
     @Published var lastUpdate: Date?
+    @Published private(set) var autoPayloadActive = false
     private var startupDone = false
     private var shouldRetry = false
     private var settings: (String, Int, String, String)?
@@ -42,7 +44,7 @@ final class Session: ObservableObject {
     private var generation = UUID()
 
     func start(host: String, interval: Int, applicationID: String, socket: String) {
-        guard worker == nil else { return }
+        guard worker == nil, !busy else { return }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4, parts.allSatisfy({
             !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber }
@@ -72,6 +74,11 @@ final class Session: ObservableObject {
         process.executableURL = executable
         process.arguments = [host, "--interval", String(interval), "--application-id", applicationID]
         if !socket.isEmpty { process.arguments! += ["--discord", socket] }
+        let automaticPayload = UserDefaults.standard.string(forKey: "automaticPayloadHost") == host
+        let bundledPayload = Bundle.main.url(forResource: "PlaySync", withExtension: "elf")
+        if automaticPayload, let bundledPayload {
+            process.arguments! += ["--auto-payload", bundledPayload.path]
+        }
         process.standardOutput = pipe
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
@@ -88,6 +95,7 @@ final class Session: ObservableObject {
                 self.output = nil
                 self.worker = nil
                 self.running = false
+                self.autoPayloadActive = false
                 self.presence = nil
                 if !self.stopping {
                     self.error = L10n.format("Connection worker exited (%d). Retrying…", process.terminationStatus)
@@ -110,6 +118,7 @@ final class Session: ObservableObject {
             worker = process
             output = pipe
             running = true
+            autoPayloadActive = automaticPayload && bundledPayload != nil
         } catch {
             pipe.fileHandleForReading.readabilityHandler = nil
             self.error = error.localizedDescription
@@ -152,6 +161,7 @@ final class Session: ObservableObject {
     }
 
     func loadPayload(host: String) {
+        guard !autoPayloadActive, !busy else { return }
         let url: URL
         if let bundled = Bundle.main.url(forResource: "PlaySync", withExtension: "elf") {
             url = bundled
@@ -404,6 +414,11 @@ struct CompactView: View {
                 connection("Discord", icon: "bubble.left.and.bubble.right", connected: session.presence?.discord == true)
             }
 
+            if let message = session.presence?.autoPayloadNote, session.presence?.console != true {
+                Text(L10n.text(message))
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(2).help(L10n.text(message))
+            }
             if let error = session.error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.red)
@@ -477,7 +492,12 @@ struct PreferencesView: View {
     @AppStorage("applicationID") private var applicationID = "1576723980004491444"
     @AppStorage("discordSocket") private var socket = ""
     @AppStorage("autoConnect") private var autoConnect = true
+    @AppStorage("automaticPayloadHost") private var automaticPayloadHost = ""
     @State private var confirmLoad = false
+    @State private var confirmAutoLoad = false
+
+    private var configuredHost: String { host.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var autoLoadEnabled: Bool { !configuredHost.isEmpty && automaticPayloadHost == configuredHost }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -505,11 +525,24 @@ struct PreferencesView: View {
                 }
                 HStack {
                     Button(L10n.text("Load Payload…")) { confirmLoad = true }
-                        .disabled(host.isEmpty || session.busy || session.presence?.console == true)
+                        .disabled(host.isEmpty || session.busy || session.autoPayloadActive || session.presence?.console == true)
                     if session.busy { ProgressView().controlSize(.small) }
                     Spacer()
                     Text(L10n.text(Bundle.main.url(forResource: "PlaySync", withExtension: "elf") != nil ? "Bundled payload" : "Choose payload file"))
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                Toggle(L10n.text("Load bundled payload automatically"), isOn: Binding(
+                    get: { autoLoadEnabled },
+                    set: { enabled in
+                        if enabled { confirmAutoLoad = true }
+                        else { automaticPayloadHost = "" }
+                    }
+                ))
+                .disabled(configuredHost.isEmpty || session.running || session.busy || Bundle.main.url(forResource: "PlaySync", withExtension: "elf") == nil)
+                Text(L10n.text("Requires an active jailbreak and compatible ELF loader. Tested on 11.40; other firmware versions are experimental. Disconnect before changing this option."))
+                    .font(.caption2).foregroundStyle(.secondary)
+                if let message = session.presence?.autoPayloadNote {
+                    Text(L10n.text(message)).font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(14)
                 .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
@@ -581,10 +614,23 @@ struct PreferencesView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(session.stopping)
+                .disabled(session.stopping || session.busy)
             }
         }
         .onAppear { loginItem.refresh() }
+        .onChange(of: host) { _ in
+            if !autoLoadEnabled { automaticPayloadHost = "" }
+        }
+        .alert(L10n.text("Enable automatic payload loading?"), isPresented: $confirmAutoLoad) {
+            Button(L10n.text("Enable")) {
+                if !session.running && !session.busy && !configuredHost.isEmpty {
+                    automaticPayloadHost = configuredHost
+                }
+            }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("PlaySync may automatically send its bundled ELF to this configured PS5 on your trusted local network when its loader is ready, including on untested firmware. Only enable this for your own console. Firmware 11.40 is hardware-tested; other versions are experimental and an incompatible payload may crash the console."))
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in loginItem.refresh() }
         .confirmationDialog(L10n.text("Load the payload onto your PS5?"), isPresented: $confirmLoad, titleVisibility: .visible) {
             Button(L10n.text("Load Payload")) { session.loadPayload(host: host.trimmingCharacters(in: .whitespacesAndNewlines)) }
