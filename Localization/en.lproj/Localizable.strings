@@ -93,3 +93,14 @@
 "Enable automatic connection?" = "Enable automatic connection?";
 "After the first successful PlaySync connection, the app remembers this PS5 and waits for it on future launches. It may automatically load its bundled payload when the compatible ELF loader is ready, including on untested firmware. Only enable this for your own console on a trusted local network. Incompatible payloads may crash the console." = "After the first successful PlaySync connection, the app remembers this PS5 and waits for it on future launches. It may automatically load its bundled payload when the compatible ELF loader is ready, including on untested firmware. Only enable this for your own console on a trusted local network. Incompatible payloads may crash the console.";
 "Connect successfully once to enable automatic loading." = "Connect successfully once to enable automatic loading.";
+"SAVED CONSOLES" = "SAVED CONSOLES";
+"Connect successfully once to save your PS5." = "Connect successfully once to save your PS5.";
+"Preferred console" = "Preferred console";
+"Priority %d" = "Priority %d";
+"Make preferred" = "Make preferred";
+"Forget console" = "Forget console";
+"Forget saved console?" = "Forget saved console?";
+"Disconnect to manage saved consoles." = "Disconnect to manage saved consoles.";
+"Connects to one saved PS5 at a time, in priority order. Waits for the compatible ELF loader and loads the payload if needed." = "Connects to one saved PS5 at a time, in priority order. Waits for the compatible ELF loader and loads the payload if needed.";
+"PlaySync will search only your saved PS5 addresses and may load its bundled payload when a compatible ELF loader is ready. Only enable this for your own consoles on a trusted local network. Firmware 11.40 is hardware-tested; other versions are experimental. Incompatible payloads may crash the console." = "PlaySync will search only your saved PS5 addresses and may load its bundled payload when a compatible ELF loader is ready. Only enable this for your own consoles on a trusted local network. Firmware 11.40 is hardware-tested; other versions are experimental. Incompatible payloads may crash the console.";
+"Waiting for a saved PS5." = "Waiting for a saved PS5.";

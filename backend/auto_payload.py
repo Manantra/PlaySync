@@ -33,7 +33,7 @@ class AutoPayload:
                    ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
             return "paused", "Automatic loading requires a private LAN address."
         try:
-            matches = [device for device in discover() if device["host"] == self.host]
+            matches = [device for device in discover() if device["host"] == self.host and device.get("available", True)]
         except OSError:
             return "waiting", "Waiting for the configured PS5."
         if len(matches) != 1:
@@ -51,13 +51,7 @@ class AutoPayload:
         # condition is ambiguous. Never automatically repeat that attempt.
         return "sent", result["message"]
 
-    def tick(self, reachable):
-        if self.await_first_connection:
-            if not reachable:
-                self.message = "Connect successfully once to enable automatic loading."
-                return
-            self.await_first_connection = False
-            self.message = None
+    def collect(self):
         if self.pending is not None and self.pending.done():
             future, self.pending = self.pending, None
             try:
@@ -69,6 +63,15 @@ class AutoPayload:
                 self.paused = True
                 self.message = "Automatic loading paused. Check the console before retrying."
             self.next_check = self.clock() + RETRY_SECONDS
+
+    def tick(self, reachable):
+        if self.await_first_connection:
+            if not reachable:
+                self.message = "Connect successfully once to enable automatic loading."
+                return
+            self.await_first_connection = False
+            self.message = None
+        self.collect()
         if reachable:
             # Successful protocol response proves the service is running.
             # Only then can another future outage be considered for loading.

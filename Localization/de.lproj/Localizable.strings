@@ -93,3 +93,14 @@
 "Enable automatic connection?" = "Automatische Verbindung aktivieren?";
 "After the first successful PlaySync connection, the app remembers this PS5 and waits for it on future launches. It may automatically load its bundled payload when the compatible ELF loader is ready, including on untested firmware. Only enable this for your own console on a trusted local network. Incompatible payloads may crash the console." = "Nach der ersten erfolgreichen Verbindung merkt sich PlaySync die PS5 und wartet bei jedem Start auf sie. Sobald der kompatible ELF-Loader bereit ist, kann der integrierte Payload automatisch geladen werden, auch bei ungetesteter Firmware. Nur für die eigene Konsole im vertrauenswürdigen Heimnetz aktivieren. Inkompatible Payloads können die Konsole zum Absturz bringen.";
 "Connect successfully once to enable automatic loading." = "Einmal erfolgreich verbinden, um die Ladeautomatik freizuschalten.";
+"SAVED CONSOLES" = "GESPEICHERTE KONSOLEN";
+"Connect successfully once to save your PS5." = "Einmal erfolgreich verbinden, um die PS5 zu speichern.";
+"Preferred console" = "Bevorzugte Konsole";
+"Priority %d" = "Priorität %d";
+"Make preferred" = "Bevorzugen";
+"Forget console" = "Konsole entfernen";
+"Forget saved console?" = "Gespeicherte Konsole entfernen?";
+"Disconnect to manage saved consoles." = "Zum Verwalten der Konsolen zuerst trennen.";
+"Connects to one saved PS5 at a time, in priority order. Waits for the compatible ELF loader and loads the payload if needed." = "Verbindet jeweils eine gespeicherte PS5 nach Priorität. Wartet auf den kompatiblen ELF-Loader und lädt bei Bedarf den Payload.";
+"PlaySync will search only your saved PS5 addresses and may load its bundled payload when a compatible ELF loader is ready. Only enable this for your own consoles on a trusted local network. Firmware 11.40 is hardware-tested; other versions are experimental. Incompatible payloads may crash the console." = "PlaySync sucht nur nach deinen gespeicherten PS5-Adressen und darf den integrierten Payload laden, sobald der kompatible ELF-Loader bereit ist. Nur für eigene Konsolen im vertrauenswürdigen Heimnetz aktivieren. Firmware 11.40 wurde auf Hardware getestet; andere Versionen sind experimentell. Inkompatible Payloads können die Konsole zum Absturz bringen.";
+"Waiting for a saved PS5." = "Warte auf eine gespeicherte PS5.";

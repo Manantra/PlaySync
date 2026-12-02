@@ -2,60 +2,65 @@ import XCTest
 @testable import PlaySync
 
 final class AutomaticConnectionTests: XCTestCase {
-    func testOnlySuccessfulConfiguredHostIsRemembered() {
+    func testSavedConsoleLifecycleAndPriority() {
         let suite = "PlaySyncTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        var policy = AutomaticConnection(defaults: defaults)
-        let host = "192.168.1.50"
-        defaults.set(host, forKey: "host")
-        XCTAssertFalse(policy.enabled(for: host))
-        XCTAssertFalse(policy.verified(for: host))
-        policy.setEnabled(true, for: host)
-        XCTAssertTrue(policy.enabled(for: host))
-        XCTAssertFalse(policy.verified(for: host))
-        policy.recordSuccess(for: "192.168.1.51")
-        XCTAssertFalse(policy.verified(for: "192.168.1.51"))
-        policy.recordSuccess(for: host)
-        XCTAssertTrue(policy.verified(for: host))
-        XCTAssertTrue(AutomaticConnection(defaults: defaults).verified(for: host))
-        policy.setEnabled(false, for: host)
-        XCTAssertFalse(policy.enabled(for: host))
-        XCTAssertTrue(policy.verified(for: host))
-        policy.setEnabled(true, for: host)
-        policy.invalidateIfChanged(to: "192.168.1.51")
-        XCTAssertFalse(policy.enabled(for: host))
-        XCTAssertFalse(policy.verified(for: host))
+        let policy = AutomaticConnection(defaults: defaults)
+        let first = "192.168.1.50", second = "192.168.1.51"
+        defaults.set(first, forKey: "host")
+        policy.setEnabled(true)
+        XCTAssertFalse(policy.enabled)
+        XCTAssertTrue(policy.savedHosts.isEmpty)
+        XCTAssertFalse(policy.recordSuccess(for: second))
+        XCTAssertTrue(policy.recordSuccess(for: first))
+        policy.setEnabled(true)
+        XCTAssertTrue(policy.enabled)
+        defaults.set(second, forKey: "host")
+        XCTAssertTrue(policy.recordSuccess(for: second))
+        XCTAssertTrue(policy.recordSuccess(for: second))
+        XCTAssertEqual(policy.savedHosts, [first, second])
+        policy.prefer(second)
+        XCTAssertEqual(policy.savedHosts, [second, first])
+        XCTAssertEqual(AutomaticConnection(defaults: defaults).savedHosts, [second, first])
+        policy.remove(second)
+        XCTAssertEqual(policy.savedHosts, [first])
+        XCTAssertEqual(defaults.string(forKey: "host"), first)
+        XCTAssertTrue(policy.enabled)
+        policy.remove(first)
+        XCTAssertTrue(policy.savedHosts.isEmpty)
+        XCTAssertFalse(policy.enabled)
+        XCTAssertEqual(defaults.string(forKey: "host"), "")
     }
 
     func testLegacyMonitoringDoesNotAuthorizeDeployment() {
         let suite = "PlaySyncTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let host = "192.168.1.50"
         defaults.set(true, forKey: "autoConnect")
-        defaults.set(host, forKey: "host")
+        defaults.set("192.168.1.50", forKey: "host")
+        defaults.set("192.168.1.50", forKey: "automaticPayloadHost")
         let policy = AutomaticConnection(defaults: defaults)
-        policy.migrateLegacy(for: host)
-        XCTAssertFalse(policy.enabled(for: host))
-        XCTAssertFalse(policy.verified(for: host))
-        defaults.set(host, forKey: "automaticPayloadHost")
-        policy.migrateLegacy(for: host)
-        XCTAssertFalse(policy.enabled(for: host))
+        policy.migrateLegacy()
+        XCTAssertFalse(policy.enabled)
+        XCTAssertTrue(policy.savedHosts.isEmpty)
     }
 
-    func testExplicitLegacyPermissionIsPreservedButRequiresVerification() {
+    func testPreviouslyVerifiedConsoleMigratesOnce() {
         let suite = "PlaySyncTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let host = "10.1.2.3"
-        defaults.set(host, forKey: "host")
-        defaults.set(host, forKey: "automaticPayloadHost")
+        defaults.set(host, forKey: AutomaticConnection.verifiedKey)
+        defaults.set(host, forKey: AutomaticConnection.authorizedKey)
         let policy = AutomaticConnection(defaults: defaults)
-        policy.migrateLegacy(for: host)
-        XCTAssertTrue(policy.enabled(for: host))
-        XCTAssertFalse(policy.verified(for: host))
-        XCTAssertFalse(policy.enabled(for: "127.0.0.1"))
+        policy.migrateLegacy()
+        XCTAssertEqual(policy.savedHosts, [host])
+        XCTAssertTrue(policy.enabled)
+        policy.remove(host)
+        policy.migrateLegacy()
+        XCTAssertTrue(policy.savedHosts.isEmpty)
+        XCTAssertFalse(policy.enabled)
     }
 
     func testPrivateAddressValidation() {

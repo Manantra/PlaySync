@@ -46,6 +46,7 @@ def run():
     parser.add_argument("--discord")
     parser.add_argument("--auto-payload", metavar="BUNDLED_ELF")
     parser.add_argument("--await-first-connection", action="store_true")
+    parser.add_argument("--saved-console", action="append", type=valid_ipv4, default=[])
     args = parser.parse_args()
     if not args.application_id.isascii() or not args.application_id.isdecimal():
         parser.error("Application ID must be numeric")
@@ -54,6 +55,29 @@ def run():
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
+
+    if args.saved_console:
+        from saved_consoles import SavedConsoleSession
+        try:
+            session = SavedConsoleSession(args.saved_console, args.auto_payload, stop,
+                                          args.application_id, args.discord)
+        except ValueError as exc:
+            parser.error(str(exc))
+        try:
+            while not stop.is_set():
+                session.step()
+                if stop.is_set():
+                    break
+                state = snapshot(session.client) if session.client is not None else {
+                    "console": False, "discord": False, "titleID": None,
+                    "title": None, "imageURL": None, "startedAt": None}
+                state["activeHost"] = session.host
+                state["autoPayloadNote"] = session.message
+                print(json.dumps(state, ensure_ascii=True), flush=True)
+                stop.wait(args.interval)
+        finally:
+            session.close()
+        return
 
     auto_payload = None
     if args.auto_payload:

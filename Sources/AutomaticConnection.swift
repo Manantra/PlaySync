@@ -25,46 +25,63 @@ struct AutomaticConnection {
             || (bytes[0] == 192 && bytes[1] == 168)
     }
 
-    func enabled(for host: String) -> Bool {
-        Self.privateAddress(host) && defaults.string(forKey: Self.authorizedKey) == host
-    }
+    static let savedKey = "savedConsoleHosts"
+    static let autoConnectKey = "savedConsoleAutoConnect"
 
-    func verified(for host: String) -> Bool {
-        Self.privateAddress(host) && defaults.string(forKey: Self.verifiedKey) == host
-    }
-
-    mutating func setEnabled(_ enabled: Bool, for host: String) {
-        if enabled && Self.privateAddress(host) {
-            defaults.set(host, forKey: Self.authorizedKey)
-        } else {
-            defaults.removeObject(forKey: Self.authorizedKey)
+    var savedHosts: [String] {
+        let values = defaults.stringArray(forKey: Self.savedKey) ?? []
+        var result: [String] = []
+        for value in values where Self.privateAddress(value) && !result.contains(value) {
+            if result.count < 16 { result.append(value) }
         }
+        return result
     }
 
-    func recordSuccess(for host: String) {
+    var enabled: Bool {
+        !savedHosts.isEmpty && defaults.bool(forKey: Self.autoConnectKey)
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        defaults.set(enabled && !savedHosts.isEmpty, forKey: Self.autoConnectKey)
+    }
+
+    @discardableResult
+    func recordSuccess(for host: String) -> Bool {
         guard Self.privateAddress(host),
-              defaults.string(forKey: "host")?.trimmingCharacters(in: .whitespacesAndNewlines) == host else { return }
-        defaults.set(host, forKey: Self.verifiedKey)
+              defaults.string(forKey: "host")?.trimmingCharacters(in: .whitespacesAndNewlines) == host else { return false }
+        let hosts = savedHosts
+        if hosts.contains(host) { return true }
+        guard hosts.count < 16 else { return false }
+        defaults.set(hosts + [host], forKey: Self.savedKey)
+        return true
     }
 
-    func invalidateIfChanged(to host: String) {
-        for key in [Self.authorizedKey, Self.verifiedKey] {
-            if let previous = defaults.string(forKey: key), previous != host {
-                defaults.removeObject(forKey: key)
-            }
+    func prefer(_ host: String) {
+        let hosts = savedHosts
+        guard hosts.contains(host) else { return }
+        defaults.set([host] + hosts.filter { $0 != host }, forKey: Self.savedKey)
+    }
+
+    func remove(_ host: String) {
+        let hosts = savedHosts.filter { $0 != host }
+        defaults.set(hosts, forKey: Self.savedKey)
+        if hosts.isEmpty { setEnabled(false) }
+        if defaults.string(forKey: "host") == host {
+            defaults.set(hosts.first ?? "", forKey: "host")
         }
     }
 
-    /// Preserve previous explicit permission, never silently turn legacy
-    /// read-only connection monitoring into permission to send an ELF.
-    func migrateLegacy(for host: String) {
-        guard !defaults.bool(forKey: "automaticConnectionMigrated") else { return }
-        defaults.set(true, forKey: "automaticConnectionMigrated")
-        let oldConnect = defaults.object(forKey: "autoConnect") == nil || defaults.bool(forKey: "autoConnect")
-        if oldConnect, Self.privateAddress(host),
-           defaults.string(forKey: "automaticPayloadHost") == host,
-           defaults.object(forKey: Self.authorizedKey) == nil {
-            defaults.set(host, forKey: Self.authorizedKey)
+    /// Migrate only a previously successful connection, not a typed IP.
+    /// Preserve automatic loading only if it was explicitly authorized.
+    func migrateLegacy() {
+        guard !defaults.bool(forKey: "savedConsoleMigrationDone") else { return }
+        defaults.set(true, forKey: "savedConsoleMigrationDone")
+        if let verified = defaults.string(forKey: Self.verifiedKey),
+           Self.privateAddress(verified), savedHosts.isEmpty {
+            defaults.set([verified], forKey: Self.savedKey)
+            if defaults.string(forKey: Self.authorizedKey) == verified {
+                setEnabled(true)
+            }
         }
     }
 }

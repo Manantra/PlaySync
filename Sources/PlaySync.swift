@@ -22,6 +22,7 @@ struct Presence: Decodable {
     let imageURL: URL?
     let startedAt: TimeInterval?
     let autoPayloadNote: String?
+    let activeHost: String?
 }
 
 @MainActor
@@ -35,21 +36,24 @@ final class Session: ObservableObject {
     @Published var note: String?
     @Published var lastUpdate: Date?
     @Published private(set) var autoPayloadActive = false
-    var automaticLoadingArmed: Bool {
-        autoPayloadActive && (settings.map { automaticConnection.verified(for: $0.0) } ?? false)
-    }
+    @Published private(set) var savedConsoles: [String] = []
+    @Published private(set) var autoConnectEnabled = false
+    @Published private(set) var activeHost: String?
+    var automaticLoadingArmed: Bool { automaticSession && running }
     private var startupDone = false
     private var shouldRetry = false
     private var settings: (String, Int, String, String)?
-    private var pendingRestart: (String, Int, String, String)?
-    private var automaticConnection = AutomaticConnection()
+    private var pendingRestart: (String, Int, String, String, Bool)?
+    private let automaticConnection = AutomaticConnection()
     private var suppressAutomaticLoading = false
+    private var automaticSession = false
+    private var wasConnectedManually = false
     private var worker: Process?
     private var output: Pipe?
     private var pending = Data()
     private var generation = UUID()
 
-    func start(host: String, interval: Int, applicationID: String, socket: String, recovering: Bool = false) {
+    func start(host: String, interval: Int, applicationID: String, socket: String, recovering: Bool = false, automatic: Bool = false) {
         guard worker == nil, !busy else { return }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4, parts.allSatisfy({
@@ -67,7 +71,11 @@ final class Session: ObservableObject {
             error = L10n.text("The presence worker is missing. Build the app with scripts/build.sh.")
             return
         }
+        guard !automatic || (autoConnectEnabled && !savedConsoles.isEmpty) else { return }
         shouldRetry = true
+        automaticSession = automatic
+        wasConnectedManually = false
+        activeHost = automatic ? nil : host
         if !recovering { suppressAutomaticLoading = false }
         settings = (host, interval, applicationID, socket)
         let process = Process()
@@ -81,13 +89,15 @@ final class Session: ObservableObject {
         process.executableURL = executable
         process.arguments = [host, "--interval", String(interval), "--application-id", applicationID]
         if !socket.isEmpty { process.arguments! += ["--discord", socket] }
-        let automaticPayload = automaticConnection.enabled(for: host) && !suppressAutomaticLoading
+        let automaticPayload = automatic && !suppressAutomaticLoading
         let bundledPayload = Bundle.main.url(forResource: "PlaySync", withExtension: "elf")
+        if automatic {
+            for saved in savedConsoles {
+                process.arguments! += ["--saved-console", saved]
+            }
+        }
         if automaticPayload, let bundledPayload {
             process.arguments! += ["--auto-payload", bundledPayload.path]
-            if !automaticConnection.verified(for: host) {
-                process.arguments! += ["--await-first-connection"]
-            }
         }
         process.standardOutput = pipe
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -108,6 +118,7 @@ final class Session: ObservableObject {
                 let wasAutomatic = self.autoPayloadActive
                 self.autoPayloadActive = false
                 self.presence = nil
+                self.activeHost = nil
                 let restart = self.pendingRestart
                 self.pendingRestart = nil
                 if !self.stopping {
@@ -119,15 +130,15 @@ final class Session: ObservableObject {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                             guard let self, self.shouldRetry, self.generation == token,
                                   let (host, interval, id, socket) = self.settings else { return }
-                            self.start(host: host, interval: interval, applicationID: id, socket: socket, recovering: true)
+                            self.start(host: host, interval: interval, applicationID: id, socket: socket, recovering: true, automatic: self.automaticSession)
                         }
                     }
                 }
                 self.stopping = false
                 if AppDelegate.shared?.waitingToQuit == true {
                     NSApp.reply(toApplicationShouldTerminate: true)
-                } else if let (host, interval, id, socket) = restart {
-                    self.start(host: host, interval: interval, applicationID: id, socket: socket)
+                } else if let (host, interval, id, socket, automatic) = restart {
+                    self.start(host: host, interval: interval, applicationID: id, socket: socket, automatic: automatic)
                 }
             }
         }
@@ -143,33 +154,67 @@ final class Session: ObservableObject {
         }
     }
 
+    private func refreshSavedConsoles() {
+        savedConsoles = automaticConnection.savedHosts
+        autoConnectEnabled = automaticConnection.enabled
+    }
+
     func startup() {
         guard !startupDone else { return }
         startupDone = true
-        let host = (UserDefaults.standard.string(forKey: "host") ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        automaticConnection.migrateLegacy(for: host)
-        automaticConnection.invalidateIfChanged(to: host)
-        if automaticConnection.enabled(for: host) {
-            startSaved(host: host)
+        automaticConnection.migrateLegacy()
+        refreshSavedConsoles()
+        if autoConnectEnabled { startAutomatic() }
+    }
+
+    func startAutomatic() {
+        guard autoConnectEnabled, let host = savedConsoles.first else { return }
+        let defaults = UserDefaults.standard
+        start(host: host, interval: defaults.object(forKey: "interval") as? Int ?? 5,
+              applicationID: defaults.string(forKey: "applicationID") ?? "1576723980004491444",
+              socket: defaults.string(forKey: "discordSocket") ?? "", automatic: true)
+    }
+
+    func setAutomaticConnection(_ enabled: Bool) {
+        guard !busy, !stopping else { return }
+        if enabled {
+            guard !savedConsoles.isEmpty,
+                  Bundle.main.url(forResource: "PlaySync", withExtension: "elf") != nil else { return }
+        }
+        automaticConnection.setEnabled(enabled)
+        refreshSavedConsoles()
+        if running, let settings {
+            if enabled && !automaticSession {
+                // A connected manual session is not preempted by a newly
+                // enabled policy; apply the policy when that session is lost.
+                if presence?.console == true { return }
+                stop()
+                pendingRestart = (savedConsoles[0], settings.1, settings.2, settings.3, true)
+            } else if !enabled && automaticSession {
+                let connectedHost = presence?.console == true ? activeHost : nil
+                stop()
+                if let connectedHost {
+                    UserDefaults.standard.set(connectedHost, forKey: "host")
+                    pendingRestart = (connectedHost, settings.1, settings.2, settings.3, false)
+                }
+            }
+        } else if enabled {
+            startAutomatic()
+        } else {
+            shouldRetry = false
         }
     }
 
-    func setAutomaticConnection(_ enabled: Bool, host: String) {
-        guard !busy, !stopping else { return }
-        if enabled {
-            guard AutomaticConnection.privateAddress(host),
-                  Bundle.main.url(forResource: "PlaySync", withExtension: "elf") != nil else { return }
-        }
-        automaticConnection.setEnabled(enabled, for: host)
-        if let settings, running, settings.0 == host, autoPayloadActive != enabled {
-            // Restart the worker gracefully to apply its immutable options.
-            // No manual disconnect is required.
-            stop()
-            pendingRestart = settings
-        } else if enabled && !running {
-            startSaved(host: host)
-        }
+    func preferConsole(_ host: String) {
+        guard !running, !stopping, !busy else { return }
+        automaticConnection.prefer(host)
+        refreshSavedConsoles()
+    }
+
+    func removeConsole(_ host: String) {
+        guard !running, !stopping, !busy else { return }
+        automaticConnection.remove(host)
+        refreshSavedConsoles()
     }
 
     func startSaved(host: String) {
@@ -185,7 +230,6 @@ final class Session: ObservableObject {
                 self.devices = found
                 self.note = found.isEmpty ? L10n.text("No PS5 found. Enter its IP address manually.") : nil
                 if found.count == 1, let device = found.first {
-                    self.automaticConnection.invalidateIfChanged(to: device.host)
                     UserDefaults.standard.set(device.host, forKey: "host")
                     if connect && !self.running { self.startSaved(host: device.host) }
                 }
@@ -255,9 +299,25 @@ final class Session: ObservableObject {
             pending.removeSubrange(...end)
             if let value = try? JSONDecoder().decode(Presence.self, from: line) {
                 presence = value
-                if value.console, let host = settings?.0 {
-                    automaticConnection.recordSuccess(for: host)
+                if automaticSession {
+                    activeHost = value.activeHost
+                } else if value.console, let host = settings?.0,
+                          !savedConsoles.contains(host) {
+                    if automaticConnection.recordSuccess(for: host) {
+                        refreshSavedConsoles()
+                    }
                 }
+                // A manual session selected explicitly stays active until
+                // connection loss, even if Auto Connect is enabled meanwhile.
+                if !automaticSession, autoConnectEnabled,
+                   let settings, savedConsoles.contains(settings.0),
+                   value.console == false, wasConnectedManually {
+                    wasConnectedManually = false
+                    stop()
+                    pendingRestart = (savedConsoles[0], settings.1, settings.2, settings.3, true)
+                    return
+                }
+                if !automaticSession && value.console { wasConnectedManually = true }
                 lastUpdate = Date()
                 error = nil
             }
@@ -453,6 +513,9 @@ struct CompactView: View {
                 connection("Discord", icon: "bubble.left.and.bubble.right", connected: session.presence?.discord == true)
             }
 
+            if let host = session.activeHost, session.presence?.console == true {
+                Text(host).font(.caption2.monospaced()).foregroundStyle(.secondary)
+            }
             if let message = session.presence?.autoPayloadNote, session.presence?.console != true {
                 Text(L10n.text(message))
                     .font(.caption2).foregroundStyle(.secondary)
@@ -485,6 +548,7 @@ struct CompactView: View {
                 Spacer(minLength: 4)
                 Button(session.running ? L10n.text("Disconnect") : L10n.text("Connect")) {
                     if session.running { session.stop() }
+                    else if session.autoConnectEnabled { session.startAutomatic() }
                     else if host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         openWindow(id: "settings")
                     } else {
@@ -530,14 +594,11 @@ struct PreferencesView: View {
     @AppStorage("interval") private var interval = 5
     @AppStorage("applicationID") private var applicationID = "1576723980004491444"
     @AppStorage("discordSocket") private var socket = ""
-    @AppStorage(AutomaticConnection.authorizedKey) private var automaticConnectionHost = ""
-    @AppStorage(AutomaticConnection.verifiedKey) private var verifiedConsoleHost = ""
     @State private var confirmLoad = false
     @State private var confirmAutoLoad = false
 
     private var configuredHost: String { host.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var autoConnectEnabled: Bool { AutomaticConnection.privateAddress(configuredHost) && automaticConnectionHost == configuredHost }
-    private var verified: Bool { AutomaticConnection.privateAddress(configuredHost) && verifiedConsoleHost == configuredHost }
+    @State private var removeHost: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -571,17 +632,57 @@ struct PreferencesView: View {
                     Text(L10n.text(Bundle.main.url(forResource: "PlaySync", withExtension: "elf") != nil ? "Bundled payload" : "Choose payload file"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Toggle(L10n.text("Connect automatically to this PS5"), isOn: Binding(
-                    get: { autoConnectEnabled },
+                Divider()
+                sectionTitle("SAVED CONSOLES")
+                if session.savedConsoles.isEmpty {
+                    Text(L10n.text("Connect successfully once to save your PS5."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(Array(session.savedConsoles.enumerated()), id: \.element) { index, saved in
+                    HStack(spacing: 8) {
+                        Image(systemName: "gamecontroller")
+                            .foregroundStyle(.secondary)
+                        Button { host = saved } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(saved).font(.callout.monospaced())
+                                Text(index == 0 ? L10n.text("Preferred console") : L10n.format("Priority %d", index + 1))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(session.running || session.stopping || session.busy)
+                        Spacer()
+                        if session.activeHost == saved && session.presence?.console == true {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                .accessibilityLabel(L10n.text("Connected"))
+                        }
+                        Button { session.preferConsole(saved) } label: {
+                            Image(systemName: index == 0 ? "star.fill" : "star")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(L10n.text("Make preferred"))
+                        .disabled(index == 0 || session.running || session.stopping || session.busy)
+                        Button { removeHost = saved } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(L10n.text("Forget console"))
+                        .disabled(session.running || session.stopping || session.busy)
+                    }
+                }
+                if session.running && !session.savedConsoles.isEmpty {
+                    Text(L10n.text("Disconnect to manage saved consoles."))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Toggle("Auto Connect", isOn: Binding(
+                    get: { session.autoConnectEnabled },
                     set: { enabled in
                         if enabled { confirmAutoLoad = true }
-                        else { session.setAutomaticConnection(false, host: configuredHost) }
+                        else { session.setAutomaticConnection(false) }
                     }
                 ))
-                .disabled(!AutomaticConnection.privateAddress(configuredHost) || session.stopping || session.busy || Bundle.main.url(forResource: "PlaySync", withExtension: "elf") == nil)
-                Text(L10n.text(verified ? "Saved PS5 — waits for the console and loader, then reconnects automatically." : "Connect successfully once. PlaySync remembers this PS5 and can reconnect automatically, including loading its payload."))
-                    .font(.caption2).foregroundStyle(.secondary)
-                Text(L10n.text("Requires an active jailbreak and compatible ELF loader. Tested on 11.40; other firmware versions are experimental."))
+                .disabled(session.savedConsoles.isEmpty || session.stopping || session.busy || Bundle.main.url(forResource: "PlaySync", withExtension: "elf") == nil)
+                Text(L10n.text("Connects to one saved PS5 at a time, in priority order. Waits for the compatible ELF loader and loads the payload if needed."))
                     .font(.caption2).foregroundStyle(.secondary)
                 if let message = session.presence?.autoPayloadNote {
                     Text(L10n.text(message)).font(.caption).foregroundStyle(.secondary)
@@ -659,16 +760,25 @@ struct PreferencesView: View {
             }
         }
         .onAppear { loginItem.refresh() }
-        .onChange(of: host) { _ in
-            AutomaticConnection().invalidateIfChanged(to: configuredHost)
-        }
         .alert(L10n.text("Enable automatic connection?"), isPresented: $confirmAutoLoad) {
             Button(L10n.text("Enable")) {
-                session.setAutomaticConnection(true, host: configuredHost)
+                session.setAutomaticConnection(true)
             }
             Button(L10n.text("Cancel"), role: .cancel) {}
         } message: {
-            Text(L10n.text("After the first successful PlaySync connection, the app remembers this PS5 and waits for it on future launches. It may automatically load its bundled payload when the compatible ELF loader is ready, including on untested firmware. Only enable this for your own console on a trusted local network. Incompatible payloads may crash the console."))
+            Text(L10n.text("PlaySync will search only your saved PS5 addresses and may load its bundled payload when a compatible ELF loader is ready. Only enable this for your own consoles on a trusted local network. Firmware 11.40 is hardware-tested; other versions are experimental. Incompatible payloads may crash the console."))
+        }
+        .confirmationDialog(L10n.text("Forget saved console?"), isPresented: Binding(
+            get: { removeHost != nil },
+            set: { if !$0 { removeHost = nil } }
+        ), titleVisibility: .visible) {
+            Button(L10n.text("Forget console"), role: .destructive) {
+                if let saved = removeHost { session.removeConsole(saved) }
+                removeHost = nil
+            }
+            Button(L10n.text("Cancel"), role: .cancel) { removeHost = nil }
+        } message: {
+            Text(removeHost ?? "")
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in loginItem.refresh() }
         .confirmationDialog(L10n.text("Load the payload onto your PS5?"), isPresented: $confirmLoad, titleVisibility: .visible) {

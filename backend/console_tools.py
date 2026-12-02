@@ -42,7 +42,8 @@ def discover():
             version = fields.get("system-version", "").strip()
             if len(version) >= 4 and version[:4].isdigit():
                 version = version[:2] + "." + version[2:4]
-            devices[ip] = {"host": ip, "name": fields.get("host-name", "PlayStation 5").strip(), "firmware": version}
+            devices[ip] = {"host": ip, "name": fields.get("host-name", "PlayStation 5").strip(), "firmware": version,
+                           "available": lines[0].split()[1:2] == ["200"]}
     return sorted(devices.values(), key=lambda device: device["host"])
 
 def deploy(host, path, *, automatic=False, stop=None):
