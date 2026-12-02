@@ -4,23 +4,29 @@
 
 # PlaySync
 
-A macOS menu bar app that shows what you're playing on your PS5 in Discord.
+**Discord Rich Presence for your jailbroken PS5, right from your Mac.**
 
-PlaySync reads the current game from a compatible payload on your console. Game metadata is resolved independently of console polling; incomplete lookups are retried with bounded backoff, preserving the session timer. It looks up the title and artwork, tracks the session time, and updates Discord through its local desktop IPC connection. No Discord bot or account token is needed.
+[Download PlaySync](https://github.com/Manantra/PlaySync/releases) · [Installation](#getting-started) · [Report a bug](https://github.com/Manantra/PlaySync/issues/new)
 
-Starting with 0.7.1, the app follows the macOS preferred language (English or German). Other languages fall back to English.
+PlaySync is a free, open-source macOS menu bar utility. It detects your current game, finds its artwork, tracks your play session and updates the Discord desktop app — without a bot or account token.
 
-## Screenshot
+## Features
+
+- Compact native SwiftUI dashboard and separate settings window (0.8.0).
+- Automatic game detection, session timer and cover artwork.
+- Background monitoring, automatic reconnection and retrying incomplete metadata lookups.
+- Built-in PS5 presence payload and local console discovery.
+- Optional startup at login and verified update downloads.
+- Apple silicon and Intel builds, English and German interface.
+
+## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/playsync-macos.png" alt="PlaySync running on macOS with an active PS5 game and Discord connection" width="580">
+  <img src="docs/screenshots/compact-080-en.png" alt="PlaySync 0.8.0 compact dashboard in its disconnected state" width="360">
+  <img src="docs/screenshots/settings-080-en.png" alt="PlaySync 0.8.0 separate settings window" width="360">
 </p>
 
-Live capture on Apple silicon with PS5 firmware 11.40. The local IP address is masked.
-
-### Updated interface (development preview)
-
-[German](docs/screenshots/interface-de.png) · [English](docs/screenshots/interface-en.png)
+Actual 0.8.0 development build on macOS, with no console connected. The [earlier live game capture](docs/screenshots/playsync-macos.png) shows game detection on PS5 firmware 11.40.
 
 ## Requirements
 
@@ -29,7 +35,7 @@ Live capture on Apple silicon with PS5 firmware 11.40. The local IP address is m
 - The Mac and PS5 on the same local network.
 - Discord's desktop app, with activity sharing enabled.
 
-The PlaySync payload was successfully tested on PS5 firmware 11.40. Other firmware versions are unverified. The public beta ships the Mac client; build the payload from source as described below.
+The PlaySync payload was successfully tested on PS5 firmware 11.40. Other firmware versions are unverified. The beta includes the tested PS5 ELF payload and corresponding source. Firmware versions other than 11.40 are not yet verified.
 
 ## Getting started
 
@@ -41,12 +47,12 @@ Only approve a build you trust.
 
 1. Start a compatible presence payload on your console.
 2. Open PlaySync and allow local network access if macOS asks.
-3. Use **Find PS5** or enter the console's IPv4 address.
+3. Open Settings (the gear button in 0.8.0), then use **Find PS5** or enter the console's IPv4 address.
 4. Click **Connect**. The app will retry if the console or Discord is unavailable.
 
 With 0.7, **Load Payload…** uses the included ELF and sends it to your console's existing ELF loader after confirmation. Earlier versions require selecting a separately built ELF file. Only load files you trust and that support your firmware. A mismatched payload can crash the console.
 
-The compact main window shows your current game, session time and connection status. Open the gear button or choose Settings in the menu bar to configure the console, startup options and updates. Close the window to keep the app running in the menu bar. In PlaySync 0.6, **Open at Login** is optional and managed by macOS. **Automatically check for updates** optionally checks the public GitHub releases when the app starts. Manual checks are available in the menu bar; updates are downloaded manually. The development version can select the native installer, verify its published SHA-256 checksum and save it to a user-selected location. Starting with 0.7.4, update checks only offer releases with a complete native DMG and checksum pair. The verified installer can be opened directly from the app or revealed in Finder. Quit PlaySync before replacing the installed app. The checksum is checked again before opening; this does not replace developer signing or notarization. Installation remains manual. Neither option is enabled automatically. Disconnect or quit to clear its activity. The application ID and Discord IPC socket can be changed in Advanced settings.
+The compact main window shows your current game, session time and connection status. Open the gear button or choose Settings in the menu bar to configure the console, startup options and updates. Close the window to keep the app running in the menu bar. In PlaySync 0.6, **Open at Login** is optional and managed by macOS. **Automatically check for updates** optionally checks the public GitHub releases when the app starts. Manual checks are available in the menu bar; updates are downloaded manually. The app can select the native installer, verify its published SHA-256 checksum and save it to a user-selected location. Starting with 0.7.4, update checks only offer releases with a complete native DMG and checksum pair. The verified installer can be opened directly from the app or revealed in Finder. Quit PlaySync before replacing the installed app. The checksum is checked again before opening; this does not replace developer signing or notarization. Installation remains manual. Neither option is enabled automatically. Disconnect or quit to clear its activity. The application ID and Discord IPC socket can be changed in Advanced settings.
 
 ## Build
 
