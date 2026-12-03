@@ -45,7 +45,7 @@ The beta includes the tested PS5 ELF payload and corresponding source. The clien
 
 | Firmware | Hardware test |
 | --- | --- |
-| 11.40 | Working (payload 1.1.0) |
+| 11.40 | Working (payload 1.1.0); Auto Connect recovery verified with 0.8.6 on Apple silicon |
 | All other firmware versions | Unverified; experimental testing welcome |
 
 See [firmware compatibility](COMPATIBILITY.md) for verified results and how to submit your own test.
@@ -67,7 +67,7 @@ The main dashboard shows the connection stage, mode and last completed check. Al
 
 With Auto Connect enabled, PlaySync searches saved addresses in priority order, selects one reachable PS5, reports that the saved console was found, and waits for its compatible ELF loader before loading the bundled payload if needed. The current connected PS5 is never preempted by a newly available console. After a lost connection, the app searches again. Only one presence session controls Discord. Removing the last saved console disables Auto Connect.
 
-No firmware allowlist is used. Automatic loading requires explicit opt-in and stops on ambiguous transmission results. It does not perform the jailbreak. Automatic loading and multi-console switching on physical hardware are not yet verified. A DHCP reservation is recommended; an IP address is not a cryptographically authenticated console identity. Existing read-only auto-connect settings do not grant permission to send a payload.
+No firmware allowlist is used. Automatic loading requires explicit opt-in and stops on ambiguous transmission results. It does not perform the jailbreak. Auto Connect recovery after a console restart and manually starting the jailbreak was verified on a physical PS5 with firmware 11.40, using PlaySync 0.8.6 on Apple silicon. Individual transfer timing was not recorded. Switching between multiple physical consoles remains unverified. A DHCP reservation is recommended; an IP address is not a cryptographically authenticated console identity. Existing read-only auto-connect settings do not grant permission to send a payload.
 
 The compact main window shows your current game, session time and connection status. Open the gear button or choose Settings in the menu bar to configure the console, startup options and updates. Close the window to keep the app running in the menu bar. In PlaySync 0.6, **Open at Login** is optional and managed by macOS. **Automatically check for updates** optionally checks the public GitHub releases when the app starts. Manual checks are available in the menu bar; updates are downloaded manually. The app can select the native installer, verify its published SHA-256 checksum and save it to a user-selected location. Starting with 0.7.4, update checks only offer releases with a complete native DMG and checksum pair. The verified installer can be opened directly from the app or revealed in Finder. Quit PlaySync before replacing the installed app. The checksum is checked again before opening; this does not replace developer signing or notarization. Installation remains manual. Neither option is enabled automatically. Disconnect or quit to clear its activity. The application ID and Discord IPC socket can be changed in Advanced settings.
 
