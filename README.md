@@ -60,12 +60,12 @@ Only approve a build you trust.
 
 1. Start a compatible jailbreak and ELF loader on your own console.
 2. Open PlaySync and allow local network access if macOS asks. Initial setup searches the local network for PS5 consoles without loading anything.
-3. Open Settings, select the discovered PS5 (or enter its private IPv4 address), and confirm **Connect to selected PS5…**. PlaySync waits for the selected console and loader and loads the bundled payload if needed.
+3. Open Settings, select the discovered PS5 (or enter its private IPv4 address), and confirm **Connect to selected PS5…**. PlaySync checks only the selected PS5 until you cancel. It waits for the compatible ELF loader and loads the bundled payload if needed.
 4. After the first successful PlaySync response, the console is saved and **Auto Connect** becomes available. Enable it once to reconnect automatically on future launches.
 
-The main dashboard shows the connection stage, mode and last completed check. All console setup and manual connection controls are in Settings. Disconnect to select a preferred console (star), forget an entry or connect another PS5. A reachable ELF loader is an indication of jailbreak readiness, not proof that the jailbreak is fully functional.
+The main dashboard shows the connection stage, mode and last completed check. All console setup and manual connection controls are in Settings. Change the preferred console (star) at any time; the new priority applies to the next automatic selection without interrupting the current connection. Cancel a pending connection to return to network discovery, or disconnect to forget an entry or connect another PS5. A reachable ELF loader is an indication of jailbreak readiness, not proof that the jailbreak is fully functional.
 
-With Auto Connect enabled, PlaySync searches saved addresses in priority order, selects one reachable PS5, and waits for its compatible ELF loader before loading the bundled payload if needed. The current connected PS5 is never preempted by a newly available console. After a lost connection, the app searches again. Only one presence session controls Discord. Removing the last saved console disables Auto Connect.
+With Auto Connect enabled, PlaySync searches saved addresses in priority order, selects one reachable PS5, reports that the saved console was found, and waits for its compatible ELF loader before loading the bundled payload if needed. The current connected PS5 is never preempted by a newly available console. After a lost connection, the app searches again. Only one presence session controls Discord. Removing the last saved console disables Auto Connect.
 
 No firmware allowlist is used. Automatic loading requires explicit opt-in and stops on ambiguous transmission results. It does not perform the jailbreak. Automatic loading and multi-console switching on physical hardware are not yet verified. A DHCP reservation is recommended; an IP address is not a cryptographically authenticated console identity. Existing read-only auto-connect settings do not grant permission to send a payload.
 

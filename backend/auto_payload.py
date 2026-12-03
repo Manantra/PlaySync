@@ -24,6 +24,7 @@ class AutoPayload:
         self.sent = False
         self.message = None
         self.phase = "waiting_console"
+        self.console_found = False
         self.await_first_connection = await_first_connection
 
     def progress(self, phase, message):
@@ -38,13 +39,16 @@ class AutoPayload:
                    ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
             return "paused", "Automatic loading requires a private LAN address."
         try:
-            matches = [device for device in discover([self.host]) if device["host"] == self.host and device.get("available", True)]
+            matches = [device for device in discover([self.host], broadcast=False) if device["host"] == self.host and device.get("available", True)]
         except OSError:
+            self.console_found = False
             self.phase = "waiting_console"
             return "waiting", "Waiting for the configured PS5."
         if len(matches) != 1:
+            self.console_found = False
             self.phase = "waiting_console"
             return "waiting", "Waiting for the configured PS5."
+        self.console_found = True
         # Firmware is informational, not an allowlist. Opt-in includes
         # experimental testing on unverified firmware. No discovery result
         # for the configured PS5 means no transmission.
@@ -85,6 +89,7 @@ class AutoPayload:
             self.message = None
         self.collect()
         if reachable:
+            self.console_found = True
             # Successful protocol response proves the service is running.
             # Only then can another future outage be considered for loading.
             if not self.paused:
@@ -95,5 +100,5 @@ class AutoPayload:
         if self.stop.is_set() or self.paused or self.sent or self.pending is not None:
             return
         if self.clock() >= self.next_check:
-            self.progress("searching", "Checking PS5 and ELF loader…")
+            self.progress("checking_loader", "Checking the selected PS5 and ELF loader…")
             self.pending = self.submit(self._attempt)

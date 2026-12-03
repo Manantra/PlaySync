@@ -49,6 +49,7 @@ def run():
     parser.add_argument("--await-first-connection", action="store_true")
     parser.add_argument("--saved-console", action="append", type=valid_ipv4, default=[])
     parser.add_argument("--setup-console", action="store_true")
+    parser.add_argument("--priority-file")
     args = parser.parse_args()
     if not args.application_id.isascii() or not args.application_id.isdecimal():
         parser.error("Application ID must be numeric")
@@ -62,7 +63,8 @@ def run():
         from saved_consoles import SavedConsoleSession
         try:
             session = SavedConsoleSession(args.saved_console or [args.host], args.auto_payload, stop,
-                                          args.application_id, args.discord)
+                                          args.application_id, args.discord, fixed=args.setup_console,
+                                          priority_file=args.priority_file)
         except ValueError as exc:
             parser.error(str(exc))
         try:
@@ -74,6 +76,7 @@ def run():
                     "console": False, "discord": False, "titleID": None,
                     "title": None, "imageURL": None, "startedAt": None}
                 state["activeHost"] = session.host
+                state["consoleFound"] = session.console_found
                 state["autoPayloadNote"] = ("Waiting for the configured PS5." if args.setup_console and session.host is None else session.message)
                 state["connectionPhase"] = session.phase
                 state["lastCheck"] = session.last_check

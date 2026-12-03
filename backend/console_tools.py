@@ -19,7 +19,7 @@ class AutoLoadPaused(Exception):
 
 DISCOVERY = b"SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00030010\n"
 
-def discover(hosts=None, *, include_other=False):
+def discover(hosts=None, *, include_other=False, broadcast=True):
     devices = {}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -28,7 +28,7 @@ def discover(hosts=None, *, include_other=False):
         # networks which suppress broadcast replies.
         sent = False
         last_error = None
-        for destination in ["255.255.255.255", *(hosts or [])]:
+        for destination in (["255.255.255.255"] if broadcast else []) + list(hosts or []):
             try:
                 sock.sendto(DISCOVERY, (destination, 9302))
                 sent = True

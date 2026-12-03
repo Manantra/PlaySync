@@ -145,3 +145,13 @@
 "Searching" = "Searching";
 "Allow PlaySync under System Settings → Privacy & Security → Local Network if discovery does not work." = "Allow PlaySync under System Settings → Privacy & Security → Local Network if discovery does not work.";
 "Auto Connect — monitoring only" = "Auto Connect — monitoring only";
+"Saved PS5 found" = "Saved PS5 found";
+"Waiting for selected PS5 / ELF loader" = "Waiting for selected PS5 / ELF loader";
+"Checking selected PS5 / ELF loader…" = "Checking selected PS5 / ELF loader…";
+"PS5 found" = "PS5 found";
+"Selected PS5" = "Selected PS5";
+"Could not save console priority." = "Could not save console priority.";
+"Priority changes apply to the next connection. Disconnect to remove a console." = "Priority changes apply to the next connection. Disconnect to remove a console.";
+"Checking the selected PS5 and ELF loader…" = "Checking the selected PS5 and ELF loader…";
+"Waiting for the selected PlaySync payload." = "Waiting for the selected PlaySync payload.";
+"Saved PS5 found." = "Saved PS5 found.";

@@ -19,6 +19,7 @@ struct Presence: Decodable {
     let startedAt: TimeInterval?
     let autoPayloadNote: String?
     let activeHost: String?
+    let consoleFound: Bool?
     let connectionPhase: String?
     let lastCheck: TimeInterval?
 }
@@ -42,6 +43,11 @@ final class Session: ObservableObject {
     @Published private(set) var discoveryCheckedAt: Date?
     private var discoveryProcess: Process?
     private var discoveryTimer: Timer?
+    @Published private(set) var browsing = true
+    private var browseAfterStop = false
+    private var priorityDirectory: URL?
+    var selectedConnectionPending: Bool { running && setupSession && presence?.console != true }
+    var selectedConsoleFound: Bool { presence?.console == true || presence?.consoleFound == true }
     var automaticLoadingArmed: Bool { (automaticSession || setupSession) && running }
     var modeTitle: String {
         if stopping { return L10n.text("Disconnecting…") }
@@ -57,7 +63,7 @@ final class Session: ObservableObject {
         if stopping { return L10n.text("Disconnecting…") }
         if !running {
             if discoveryRunning { return L10n.text("Searching for PS5…") }
-            if savedConsoles.isEmpty {
+            if browsing {
                 if discoveryFailed { return L10n.text("Network discovery unavailable") }
                 return L10n.text(devices.contains { $0.available != false } ? "PS5 found — select to connect" : "Waiting for a PS5")
             }
@@ -65,19 +71,21 @@ final class Session: ObservableObject {
         }
         if presence?.console == true { return L10n.text("PlaySync connected") }
         switch presence?.connectionPhase {
-        case "waiting_console": return L10n.text("Waiting for PS5")
+        case "console_found": return L10n.text("Saved PS5 found")
+        case "waiting_selected": return L10n.text("Waiting for selected PS5 / ELF loader")
+        case "waiting_console": return L10n.text(setupSession ? "Waiting for selected PS5 / ELF loader" : "Waiting for PS5")
         case "checking_loader": return L10n.text("Checking jailbreak / ELF loader…")
         case "waiting_loader": return L10n.text("Waiting for jailbreak / ELF loader")
         case "loading": return L10n.text("Loading payload…")
         case "verifying": return L10n.text("Checking payload…")
         case "paused": return L10n.text("Payload loading paused")
         case "waiting_payload": return L10n.text("Waiting for PlaySync payload")
-        default: return L10n.text("Searching for PS5…")
+        default: return L10n.text(setupSession ? "Checking selected PS5 / ELF loader…" : "Searching for PS5…")
         }
     }
     var phaseDetail: String? {
         if !running {
-            if savedConsoles.isEmpty {
+            if browsing {
                 if let device = devices.first(where: { $0.available != false }) {
                     return device.name + " · " + device.host + " · " + L10n.text("Reachable")
                 }
@@ -90,21 +98,23 @@ final class Session: ObservableObject {
         if presence?.console == true {
             return activeHost
         }
+        if let host = activeHost {
+            if selectedConsoleFound {
+                return L10n.text("PS5 found") + ": " + host
+            }
+            return L10n.text("Selected PS5") + ": " + host
+        }
         if let message = presence?.autoPayloadNote { return L10n.text(message) }
         return nil
     }
     var consoleTileStatus: String {
         if presence?.console == true { return "Connected" }
         if running {
-            switch presence?.connectionPhase {
-            case "checking_loader", "waiting_loader", "loading", "verifying", "waiting_payload":
-                return activeHost != nil ? "Reachable" : "Waiting"
-            case "paused": return "Waiting"
-            default: return "Searching"
-            }
+            if selectedConsoleFound { return "Reachable" }
+            return activeHost != nil || setupSession ? "Waiting" : "Searching"
         }
         if discoveryRunning { return "Searching" }
-        if savedConsoles.isEmpty, devices.contains(where: { $0.available != false }) { return "Reachable" }
+        if browsing, devices.contains(where: { $0.available != false }) { return "Reachable" }
         return "Not connected"
     }
     var checkedAt: Date? {
@@ -146,6 +156,21 @@ final class Session: ObservableObject {
             return
         }
         guard !automatic || (autoConnectEnabled && !savedConsoles.isEmpty) else { return }
+        if automatic {
+            do {
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("PlaySync-" + UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                do { try JSONEncoder().encode(savedConsoles).write(to: folder.appendingPathComponent("priority.json"), options: .atomic) }
+                catch { try? FileManager.default.removeItem(at: folder); throw error }
+                priorityDirectory = folder
+            } catch {
+                self.error = L10n.text("Could not save console priority.")
+                return
+            }
+        }
+        browsing = false
+        browseAfterStop = false
+        cancelDiscovery()
         shouldRetry = true
         automaticSession = automatic
         setupSession = setup
@@ -170,6 +195,9 @@ final class Session: ObservableObject {
             for saved in savedConsoles {
                 process.arguments! += ["--saved-console", saved]
             }
+            if let folder = priorityDirectory {
+                process.arguments! += ["--priority-file", folder.appendingPathComponent("priority.json").path]
+            }
         }
         if setup { process.arguments! += ["--setup-console"] }
         if automaticPayload, let bundledPayload {
@@ -190,6 +218,7 @@ final class Session: ObservableObject {
                 self.output?.fileHandleForReading.readabilityHandler = nil
                 self.output = nil
                 self.worker = nil
+                self.cleanupPriority()
                 self.running = false
                 let wasAutomatic = self.autoPayloadActive
                 self.autoPayloadActive = false
@@ -215,6 +244,10 @@ final class Session: ObservableObject {
                     NSApp.reply(toApplicationShouldTerminate: true)
                 } else if let (host, interval, id, socket, automatic) = restart {
                     self.start(host: host, interval: interval, applicationID: id, socket: socket, automatic: automatic)
+                } else if self.browseAfterStop {
+                    self.browseAfterStop = false
+                    self.browsing = true
+                    self.discoverForSetup(force: true)
                 }
             }
         }
@@ -226,6 +259,8 @@ final class Session: ObservableObject {
             autoPayloadActive = automaticPayload && bundledPayload != nil
         } catch {
             pipe.fileHandleForReading.readabilityHandler = nil
+            cleanupPriority()
+            browsing = true
             self.error = error.localizedDescription
         }
     }
@@ -240,6 +275,7 @@ final class Session: ObservableObject {
         startupDone = true
         automaticConnection.migrateLegacy()
         refreshSavedConsoles()
+        browsing = !autoConnectEnabled
         if autoConnectEnabled { startAutomatic() }
         else { discoverForSetup() }
         discoveryTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
@@ -285,10 +321,41 @@ final class Session: ObservableObject {
         }
     }
 
+    private func cleanupPriority() {
+        if let folder = priorityDirectory { try? FileManager.default.removeItem(at: folder) }
+        priorityDirectory = nil
+    }
+
     func preferConsole(_ host: String) {
-        guard !running, !stopping, !busy else { return }
+        guard savedConsoles.contains(host), !stopping, !busy else { return }
+        let order = [host] + savedConsoles.filter { $0 != host }
+        if let folder = priorityDirectory {
+            do {
+                try JSONEncoder().encode(order).write(to: folder.appendingPathComponent("priority.json"), options: .atomic)
+            } catch {
+                self.error = L10n.text("Could not save console priority.")
+                return
+            }
+        }
         automaticConnection.prefer(host)
         refreshSavedConsoles()
+    }
+
+    private func cancelDiscovery() {
+        if let process = discoveryProcess, process.isRunning { process.terminate() }
+        discoveryProcess = nil
+        discoveryRunning = false
+        devices = []
+    }
+
+    func cancelConnection() {
+        browseAfterStop = true
+        stop()
+        if !running {
+            browseAfterStop = false
+            browsing = true
+            discoverForSetup(force: true)
+        }
     }
 
     func removeConsole(_ host: String) {
@@ -299,7 +366,7 @@ final class Session: ObservableObject {
 
     func discoverForSetup(force: Bool = false) {
         guard !running, !stopping, !busy, !discoveryRunning,
-              force || savedConsoles.isEmpty,
+              force || browsing,
               let executable = Bundle.main.url(forAuxiliaryExecutable: "presence-worker") else { return }
         let process = Process()
         let pipe = Pipe()
@@ -341,7 +408,10 @@ final class Session: ObservableObject {
         }
     }
 
-    func scan() { discoverForSetup(force: true) }
+    func scan() {
+        browsing = true
+        discoverForSetup(force: true)
+    }
 
     func setupConsole(host: String) {
         guard !running, !stopping, !busy else { return }
@@ -363,7 +433,8 @@ final class Session: ObservableObject {
             pending.removeSubrange(...end)
             if let value = try? JSONDecoder().decode(Presence.self, from: line) {
                 presence = value
-                if automaticSession || setupSession { activeHost = value.activeHost }
+                if automaticSession { activeHost = value.activeHost }
+                else if setupSession { activeHost = value.activeHost ?? settings?.0 }
                 if !automaticSession, value.console, let host = settings?.0,
                           !savedConsoles.contains(host) {
                     if automaticConnection.recordSuccess(for: host) {
@@ -488,7 +559,7 @@ struct MenuContent: View {
             openWindow(id: "settings")
         }
         if session.running {
-            Button(L10n.text("Disconnect")) { session.stop() }.disabled(session.stopping)
+            Button(L10n.text(session.presence?.console == true ? "Disconnect" : "Cancel")) { session.cancelConnection() }.disabled(session.stopping)
         }
         Divider()
         Button(updates.checking ? L10n.text("Checking for Updates…") : L10n.text("Check for Updates…")) {
@@ -602,6 +673,10 @@ struct CompactView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
+                if session.selectedConnectionPending {
+                    Button(L10n.text("Cancel")) { session.cancelConnection() }
+                        .disabled(session.stopping)
+                }
             }
         }
     }
@@ -653,6 +728,10 @@ struct ConnectionStatusView: View {
                 Text(detail).font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if session.presence?.connectionPhase == "paused", let message = session.presence?.autoPayloadNote {
+                Text(L10n.text(message)).font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let checked = session.checkedAt {
                 HStack(spacing: 4) {
                     Text(L10n.text("Last check")).foregroundStyle(.secondary)
@@ -685,6 +764,7 @@ struct PreferencesView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 sectionTitle("CONSOLE")
+                if !session.running {
                 Text(L10n.text("Console IP address")).font(.caption).foregroundStyle(.secondary)
                 HStack {
                     TextField("192.168.1.50", text: $host)
@@ -715,6 +795,10 @@ struct PreferencesView: View {
                     Text(L10n.text("Connect once. PlaySync waits for the loader and saves the console after a successful connection."))
                         .font(.caption2).foregroundStyle(.secondary)
                 }
+                } else if let selected = session.activeHost {
+                    Label(L10n.text("Selected PS5") + ": " + selected, systemImage: "gamecontroller")
+                        .font(.callout)
+                }
                 Divider()
                 sectionTitle("SAVED CONSOLES")
                 if session.savedConsoles.isEmpty {
@@ -743,8 +827,10 @@ struct PreferencesView: View {
                             Image(systemName: index == 0 ? "star.fill" : "star")
                         }
                         .buttonStyle(.borderless)
-                        .help(L10n.text("Make preferred"))
-                        .disabled(index == 0 || session.running || session.stopping || session.busy)
+                        .foregroundStyle(index == 0 ? Color.yellow : Color.secondary)
+                        .accessibilityLabel(L10n.text(index == 0 ? "Preferred console" : "Make preferred") + ": " + saved)
+                        .help(L10n.text(index == 0 ? "Preferred console" : "Make preferred"))
+                        .disabled(session.stopping || session.busy)
                         Button { removeHost = saved } label: {
                             Image(systemName: "trash")
                         }
@@ -754,7 +840,7 @@ struct PreferencesView: View {
                     }
                 }
                 if session.running && !session.savedConsoles.isEmpty {
-                    Text(L10n.text("Disconnect to manage saved consoles."))
+                    Text(L10n.text("Priority changes apply to the next connection. Disconnect to remove a console."))
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 Toggle("Auto Connect", isOn: Binding(
@@ -773,7 +859,7 @@ struct PreferencesView: View {
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 if session.running {
-                    Button(L10n.text("Disconnect")) { session.stop() }
+                    Button(L10n.text(session.presence?.console == true ? "Disconnect" : "Cancel")) { session.cancelConnection() }
                         .disabled(session.stopping || session.busy)
                 } else if session.autoConnectEnabled {
                     Button(L10n.text("Resume Auto Connect")) { session.startAutomatic() }
