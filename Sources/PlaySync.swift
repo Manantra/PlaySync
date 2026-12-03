@@ -6,12 +6,8 @@ struct ConsoleDevice: Decodable, Identifiable {
     let host: String
     let name: String
     let firmware: String
+    let available: Bool?
     var id: String { host }
-}
-
-struct ToolReply: Decodable {
-    let message: String?
-    let error: String?
 }
 
 struct Presence: Decodable {
@@ -23,6 +19,8 @@ struct Presence: Decodable {
     let startedAt: TimeInterval?
     let autoPayloadNote: String?
     let activeHost: String?
+    let connectionPhase: String?
+    let lastCheck: TimeInterval?
 }
 
 @MainActor
@@ -39,7 +37,82 @@ final class Session: ObservableObject {
     @Published private(set) var savedConsoles: [String] = []
     @Published private(set) var autoConnectEnabled = false
     @Published private(set) var activeHost: String?
-    var automaticLoadingArmed: Bool { automaticSession && running }
+    @Published private(set) var discoveryRunning = false
+    @Published private(set) var discoveryFailed = false
+    @Published private(set) var discoveryCheckedAt: Date?
+    private var discoveryProcess: Process?
+    private var discoveryTimer: Timer?
+    var automaticLoadingArmed: Bool { (automaticSession || setupSession) && running }
+    var modeTitle: String {
+        if stopping { return L10n.text("Disconnecting…") }
+        if running {
+            if automaticSession { return L10n.text(autoPayloadActive ? "Auto Connect active" : "Auto Connect — monitoring only") }
+            if setupSession && presence?.console != true { return L10n.text("Initial connection") }
+            return L10n.text("Manual connection")
+        }
+        if savedConsoles.isEmpty { return L10n.text("Initial setup") }
+        return L10n.text(autoConnectEnabled ? "Auto Connect paused" : "Auto Connect off")
+    }
+    var phaseTitle: String {
+        if stopping { return L10n.text("Disconnecting…") }
+        if !running {
+            if discoveryRunning { return L10n.text("Searching for PS5…") }
+            if savedConsoles.isEmpty {
+                if discoveryFailed { return L10n.text("Network discovery unavailable") }
+                return L10n.text(devices.contains { $0.available != false } ? "PS5 found — select to connect" : "Waiting for a PS5")
+            }
+            return L10n.text("Connection inactive")
+        }
+        if presence?.console == true { return L10n.text("PlaySync connected") }
+        switch presence?.connectionPhase {
+        case "waiting_console": return L10n.text("Waiting for PS5")
+        case "checking_loader": return L10n.text("Checking jailbreak / ELF loader…")
+        case "waiting_loader": return L10n.text("Waiting for jailbreak / ELF loader")
+        case "loading": return L10n.text("Loading payload…")
+        case "verifying": return L10n.text("Checking payload…")
+        case "paused": return L10n.text("Payload loading paused")
+        case "waiting_payload": return L10n.text("Waiting for PlaySync payload")
+        default: return L10n.text("Searching for PS5…")
+        }
+    }
+    var phaseDetail: String? {
+        if !running {
+            if savedConsoles.isEmpty {
+                if let device = devices.first(where: { $0.available != false }) {
+                    return device.name + " · " + device.host + " · " + L10n.text("Reachable")
+                }
+                return L10n.text(discoveryCheckedAt != nil
+                    ? "No PS5 response. Check its power and local network access in System Settings."
+                    : "Select a console and connect once to enable Auto Connect.")
+            }
+            return nil
+        }
+        if presence?.console == true {
+            return activeHost
+        }
+        if let message = presence?.autoPayloadNote { return L10n.text(message) }
+        return nil
+    }
+    var consoleTileStatus: String {
+        if presence?.console == true { return "Connected" }
+        if running {
+            switch presence?.connectionPhase {
+            case "checking_loader", "waiting_loader", "loading", "verifying", "waiting_payload":
+                return activeHost != nil ? "Reachable" : "Waiting"
+            case "paused": return "Waiting"
+            default: return "Searching"
+            }
+        }
+        if discoveryRunning { return "Searching" }
+        if savedConsoles.isEmpty, devices.contains(where: { $0.available != false }) { return "Reachable" }
+        return "Not connected"
+    }
+    var checkedAt: Date? {
+        if running {
+            return presence?.lastCheck.map { Date(timeIntervalSince1970: $0) }
+        }
+        return discoveryCheckedAt
+    }
     private var startupDone = false
     private var shouldRetry = false
     private var settings: (String, Int, String, String)?
@@ -47,13 +120,14 @@ final class Session: ObservableObject {
     private let automaticConnection = AutomaticConnection()
     private var suppressAutomaticLoading = false
     private var automaticSession = false
+    private var setupSession = false
     private var wasConnectedManually = false
     private var worker: Process?
     private var output: Pipe?
     private var pending = Data()
     private var generation = UUID()
 
-    func start(host: String, interval: Int, applicationID: String, socket: String, recovering: Bool = false, automatic: Bool = false) {
+    func start(host: String, interval: Int, applicationID: String, socket: String, recovering: Bool = false, automatic: Bool = false, setup: Bool = false) {
         guard worker == nil, !busy else { return }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4, parts.allSatisfy({
@@ -74,6 +148,7 @@ final class Session: ObservableObject {
         guard !automatic || (autoConnectEnabled && !savedConsoles.isEmpty) else { return }
         shouldRetry = true
         automaticSession = automatic
+        setupSession = setup
         wasConnectedManually = false
         activeHost = automatic ? nil : host
         if !recovering { suppressAutomaticLoading = false }
@@ -89,13 +164,14 @@ final class Session: ObservableObject {
         process.executableURL = executable
         process.arguments = [host, "--interval", String(interval), "--application-id", applicationID]
         if !socket.isEmpty { process.arguments! += ["--discord", socket] }
-        let automaticPayload = automatic && !suppressAutomaticLoading
+        let automaticPayload = (automatic || setup) && !suppressAutomaticLoading
         let bundledPayload = Bundle.main.url(forResource: "PlaySync", withExtension: "elf")
         if automatic {
             for saved in savedConsoles {
                 process.arguments! += ["--saved-console", saved]
             }
         }
+        if setup { process.arguments! += ["--setup-console"] }
         if automaticPayload, let bundledPayload {
             process.arguments! += ["--auto-payload", bundledPayload.path]
         }
@@ -130,7 +206,7 @@ final class Session: ObservableObject {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                             guard let self, self.shouldRetry, self.generation == token,
                                   let (host, interval, id, socket) = self.settings else { return }
-                            self.start(host: host, interval: interval, applicationID: id, socket: socket, recovering: true, automatic: self.automaticSession)
+                            self.start(host: host, interval: interval, applicationID: id, socket: socket, recovering: true, automatic: self.automaticSession, setup: self.setupSession)
                         }
                     }
                 }
@@ -165,6 +241,10 @@ final class Session: ObservableObject {
         automaticConnection.migrateLegacy()
         refreshSavedConsoles()
         if autoConnectEnabled { startAutomatic() }
+        else { discoverForSetup() }
+        discoveryTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.discoverForSetup() }
+        }
     }
 
     func startAutomatic() {
@@ -217,79 +297,63 @@ final class Session: ObservableObject {
         refreshSavedConsoles()
     }
 
-    func startSaved(host: String) {
-        let defaults = UserDefaults.standard
-        start(host: host, interval: defaults.object(forKey: "interval") as? Int ?? 5,
-              applicationID: defaults.string(forKey: "applicationID") ?? "1576723980004491444",
-              socket: defaults.string(forKey: "discordSocket") ?? "")
-    }
-
-    func scan(connect: Bool = false) {
-        runTool(["discover"]) { data in
-            if let found = try? JSONDecoder().decode([ConsoleDevice].self, from: data) {
-                self.devices = found
-                self.note = found.isEmpty ? L10n.text("No PS5 found. Enter its IP address manually.") : nil
-                if found.count == 1, let device = found.first {
-                    UserDefaults.standard.set(device.host, forKey: "host")
-                    if connect && !self.running { self.startSaved(host: device.host) }
-                }
-            } else {
-                self.error = L10n.text("Discovery failed.")
-            }
-        }
-    }
-
-    func loadPayload(host: String) {
-        guard !automaticLoadingArmed, !busy else { return }
-        let url: URL
-        if let bundled = Bundle.main.url(forResource: "PlaySync", withExtension: "elf") {
-            url = bundled
-        } else {
-            let picker = NSOpenPanel()
-            picker.title = L10n.text("Choose the PlaySync PS5 payload")
-            picker.canChooseFiles = true
-            picker.canChooseDirectories = false
-            picker.allowsMultipleSelection = false
-            guard picker.runModal() == .OK, let selected = picker.url else { return }
-            guard selected.pathExtension.lowercased() == "elf" else {
-                error = L10n.text("Choose the PlaySync ELF payload.")
-                return
-            }
-            url = selected
-        }
-        runTool(["deploy", host, url.path]) { data in
-            guard let result = try? JSONDecoder().decode(ToolReply.self, from: data) else {
-                self.error = L10n.text("Payload loader returned an invalid response.")
-                return
-            }
-            self.error = result.error.map { L10n.text($0) }
-            self.note = result.message.map { L10n.text($0) }
-            if result.error == nil && !self.running { self.startSaved(host: host) }
-        }
-    }
-
-    private func runTool(_ args: [String], completion: @escaping (Data) -> Void) {
-        guard !busy, let executable = Bundle.main.url(forAuxiliaryExecutable: "presence-worker") else { return }
-        busy = true
-        error = nil
-        note = nil
+    func discoverForSetup(force: Bool = false) {
+        guard !running, !stopping, !busy, !discoveryRunning,
+              force || savedConsoles.isEmpty,
+              let executable = Bundle.main.url(forAuxiliaryExecutable: "presence-worker") else { return }
         let process = Process()
         let pipe = Pipe()
+        discoveryRunning = true
+        discoveryProcess = process
         process.executableURL = executable
-        process.arguments = args
+        process.arguments = ["discover"]
+        if let configured = UserDefaults.standard.string(forKey: "host"),
+           AutomaticConnection.privateAddress(configured) {
+            process.arguments! += [configured]
+        }
         process.standardOutput = pipe
-        process.terminationHandler = { [weak self] _ in
+        process.terminationHandler = { [weak self] process in
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             DispatchQueue.main.async {
-                self?.busy = false
-                completion(data)
+                guard let self, self.discoveryProcess === process else { return }
+                self.discoveryProcess = nil
+                self.discoveryRunning = false
+                guard !self.running else { return }
+                self.discoveryCheckedAt = Date()
+                if let found = try? JSONDecoder().decode([ConsoleDevice].self, from: data) {
+                    self.devices = found
+                    self.discoveryFailed = false
+                    self.note = nil
+                } else {
+                    self.devices = []
+                    self.discoveryFailed = true
+                    self.note = L10n.text("Discovery failed.")
+                }
             }
         }
         do { try process.run() }
         catch {
-            busy = false
-            self.error = error.localizedDescription
+            discoveryRunning = false
+            discoveryProcess = nil
+            discoveryFailed = true
+            discoveryCheckedAt = Date()
+            note = L10n.text("Discovery failed.")
         }
+    }
+
+    func scan() { discoverForSetup(force: true) }
+
+    func setupConsole(host: String) {
+        guard !running, !stopping, !busy else { return }
+        guard AutomaticConnection.privateAddress(host) else {
+            error = L10n.text("Enter a valid private IPv4 address.")
+            return
+        }
+        let defaults = UserDefaults.standard
+        defaults.set(host, forKey: "host")
+        start(host: host, interval: defaults.object(forKey: "interval") as? Int ?? 5,
+              applicationID: defaults.string(forKey: "applicationID") ?? "1576723980004491444",
+              socket: defaults.string(forKey: "discordSocket") ?? "", setup: true)
     }
 
     private func consume(_ data: Data) {
@@ -299,9 +363,8 @@ final class Session: ObservableObject {
             pending.removeSubrange(...end)
             if let value = try? JSONDecoder().decode(Presence.self, from: line) {
                 presence = value
-                if automaticSession {
-                    activeHost = value.activeHost
-                } else if value.console, let host = settings?.0,
+                if automaticSession || setupSession { activeHost = value.activeHost }
+                if !automaticSession, value.console, let host = settings?.0,
                           !savedConsoles.contains(host) {
                     if automaticConnection.recordSuccess(for: host) {
                         refreshSavedConsoles()
@@ -449,8 +512,6 @@ struct CompactView: View {
     @ObservedObject var session: Session
     @ObservedObject var updates: UpdateChecker
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("host") private var host = ""
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
@@ -513,14 +574,7 @@ struct CompactView: View {
                 connection("Discord", icon: "bubble.left.and.bubble.right", connected: session.presence?.discord == true)
             }
 
-            if let host = session.activeHost, session.presence?.console == true {
-                Text(host).font(.caption2.monospaced()).foregroundStyle(.secondary)
-            }
-            if let message = session.presence?.autoPayloadNote, session.presence?.console != true {
-                Text(L10n.text(message))
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .lineLimit(2).help(L10n.text(message))
-            }
+            ConnectionStatusView(session: session)
             if let error = session.error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.red)
@@ -539,25 +593,15 @@ struct CompactView: View {
             Divider()
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(session.stopping ? L10n.text("Disconnecting…") :
-                         session.running ? (session.presence == nil ? L10n.text("Connecting…") : L10n.text("Monitoring")) : L10n.text("Disconnected"))
-                        .font(.caption.weight(.medium))
                     Text(L10n.format("Version %@", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
-                Button(session.running ? L10n.text("Disconnect") : L10n.text("Connect")) {
-                    if session.running { session.stop() }
-                    else if session.autoConnectEnabled { session.startAutomatic() }
-                    else if host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        openWindow(id: "settings")
-                    } else {
-                        session.startSaved(host: host.trimmingCharacters(in: .whitespacesAndNewlines))
-                    }
+                Button(L10n.text(session.savedConsoles.isEmpty ? "Set up PS5…" : "Connection settings…")) {
+                    openWindow(id: "settings")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .controlSize(.regular)
-                .disabled(session.stopping || session.busy)
             }
         }
     }
@@ -572,7 +616,7 @@ struct CompactView: View {
                 HStack(spacing: 4) {
                     Circle().fill(connected ? Color.green : Color.secondary.opacity(0.45))
                         .frame(width: 6, height: 6)
-                    Text(L10n.text(connected ? "Connected" : "Offline"))
+                    Text(L10n.text(connected ? "Connected" : name == "PlayStation" ? session.consoleTileStatus : "Offline"))
                         .font(.caption2).foregroundStyle(.secondary)
                 }
             }
@@ -582,6 +626,43 @@ struct CompactView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 9))
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct ConnectionStatusView: View {
+    @ObservedObject var session: Session
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                if session.running && session.presence?.console != true &&
+                    session.presence?.connectionPhase != "paused" || session.discoveryRunning || session.stopping {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: session.presence?.console == true ? "checkmark.circle.fill" :
+                          session.presence?.connectionPhase == "paused" ? "exclamationmark.triangle.fill" : "info.circle")
+                        .foregroundStyle(session.presence?.console == true ? Color.green : Color.secondary)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(session.phaseTitle).font(.caption.weight(.semibold))
+                    Text(session.modeTitle).font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            if let detail = session.phaseDetail {
+                Text(detail).font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let checked = session.checkedAt {
+                HStack(spacing: 4) {
+                    Text(L10n.text("Last check")).foregroundStyle(.secondary)
+                    Text(checked, format: .dateTime.hour().minute().second()).monospacedDigit()
+                }.font(.caption2)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 9))
     }
 }
 
@@ -619,18 +700,20 @@ struct PreferencesView: View {
                                 Image(systemName: "gamecontroller")
                                 Text(device.name)
                                 Spacer()
-                                Text(device.host + " · " + device.firmware).foregroundStyle(.secondary)
+                                Text(device.host + " · " + device.firmware + (device.available == false ? " · " + L10n.text("Standby") : "")).foregroundStyle(.secondary)
                             }.font(.callout)
                         }.buttonStyle(.plain)
                     }
                 }
-                HStack {
-                    Button(L10n.text("Load Payload…")) { confirmLoad = true }
-                        .disabled(host.isEmpty || session.busy || session.automaticLoadingArmed || session.presence?.console == true)
-                    if session.busy { ProgressView().controlSize(.small) }
-                    Spacer()
-                    Text(L10n.text(Bundle.main.url(forResource: "PlaySync", withExtension: "elf") != nil ? "Bundled payload" : "Choose payload file"))
-                        .font(.caption).foregroundStyle(.secondary)
+                if session.discoveryRunning {
+                    HStack { ProgressView().controlSize(.small); Text(L10n.text("Searching for PS5…")).font(.caption) }
+                }
+                if !session.running {
+                    Button(L10n.text("Connect to selected PS5…")) { confirmLoad = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!AutomaticConnection.privateAddress(configuredHost) || session.busy || session.stopping)
+                    Text(L10n.text("Connect once. PlaySync waits for the loader and saves the console after a successful connection."))
+                        .font(.caption2).foregroundStyle(.secondary)
                 }
                 Divider()
                 sectionTitle("SAVED CONSOLES")
@@ -684,8 +767,17 @@ struct PreferencesView: View {
                 .disabled(session.savedConsoles.isEmpty || session.stopping || session.busy || Bundle.main.url(forResource: "PlaySync", withExtension: "elf") == nil)
                 Text(L10n.text("Connects to one saved PS5 at a time, in priority order. Waits for the compatible ELF loader and loads the payload if needed."))
                     .font(.caption2).foregroundStyle(.secondary)
-                if let message = session.presence?.autoPayloadNote {
-                    Text(L10n.text(message)).font(.caption).foregroundStyle(.secondary)
+                ConnectionStatusView(session: session)
+                if !session.running && session.discoveryCheckedAt != nil && session.devices.isEmpty && session.savedConsoles.isEmpty {
+                    Text(L10n.text("Allow PlaySync under System Settings → Privacy & Security → Local Network if discovery does not work."))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                if session.running {
+                    Button(L10n.text("Disconnect")) { session.stop() }
+                        .disabled(session.stopping || session.busy)
+                } else if session.autoConnectEnabled {
+                    Button(L10n.text("Resume Auto Connect")) { session.startAutomatic() }
+                        .disabled(session.busy || session.stopping)
                 }
             }.padding(14)
                 .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
@@ -719,13 +811,6 @@ struct PreferencesView: View {
             .padding(14)
             .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
 
-            if let last = session.lastUpdate, session.running {
-                HStack {
-                    Text(L10n.text("Last response"))
-                    Spacer()
-                    Text(last, style: .time).monospacedDigit()
-                }.font(.caption).foregroundStyle(.secondary)
-            }
             if let release = updates.available {
                 Button(updates.downloading ? L10n.text("Downloading…") : L10n.format("Download %@", release.tag_name)) {
                     Task { await updates.download() }
@@ -741,22 +826,6 @@ struct PreferencesView: View {
             if let note = session.note { Label(note, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary) }
             if let error = session.error {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.callout)
-            }
-            HStack {
-                Text(session.stopping ? L10n.text("Disconnecting…") :
-                     session.running ? (session.presence == nil ? L10n.text("Connecting…") : L10n.text("Monitoring")) : L10n.text("Disconnected"))
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button(session.running ? L10n.text("Disconnect") : L10n.text("Connect")) {
-                    if session.running { session.stop() }
-                    else {
-                        session.start(host: host.trimmingCharacters(in: .whitespacesAndNewlines),
-                                      interval: interval, applicationID: applicationID, socket: socket)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(session.stopping || session.busy)
             }
         }
         .onAppear { loginItem.refresh() }
@@ -781,11 +850,11 @@ struct PreferencesView: View {
             Text(removeHost ?? "")
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in loginItem.refresh() }
-        .confirmationDialog(L10n.text("Load the payload onto your PS5?"), isPresented: $confirmLoad, titleVisibility: .visible) {
-            Button(L10n.text("Load Payload")) { session.loadPayload(host: host.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        .confirmationDialog(L10n.text("Connect to this PS5?"), isPresented: $confirmLoad, titleVisibility: .visible) {
+            Button(L10n.text("Connect")) { session.setupConsole(host: configuredHost) }
             Button(L10n.text("Cancel"), role: .cancel) {}
         } message: {
-            Text(L10n.text("Only load it on your own jailbroken console. Firmware compatibility is not guaranteed. An incompatible payload may crash the console."))
+            Text(L10n.text("PlaySync will wait for this PS5 and load its bundled payload once the compatible ELF loader is ready, if needed. Only connect to your own console. Incompatible payloads may crash the console."))
         }
     }
 

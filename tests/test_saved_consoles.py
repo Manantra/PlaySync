@@ -109,6 +109,19 @@ class SavedConsoleTests(unittest.TestCase):
         self.assertEqual(self.session.host, B)
         self.assertTrue(self.session.client.console_reachable)
 
+    def test_one_time_setup_can_stop_loading_after_success(self):
+        self.online.add(A)
+        self.connected.add(A)
+        self.advance()
+        self.assertEqual(self.session.phase, "connected")
+        self.assertIsNotNone(self.session.last_check)
+        self.session.loading_enabled = False
+        self.connected.clear()
+        self.advance()
+        self.advance()
+        self.assertEqual(self.session.phase, "waiting_payload")
+        self.assertNotIn(("load-check", A), self.events)
+
     def test_address_validation(self):
         self.assertEqual(saved_addresses([A, A, B]), [A, B])
         for invalid in [[], ["127.0.0.1"], ["8.8.8.8"], [A, "bad"]]:

@@ -8,7 +8,7 @@ from console_tools import discover, deploy, LoaderNotReady
 from main import background_lookup
 
 log = logging.getLogger(__name__)
-RETRY_SECONDS = 30
+RETRY_SECONDS = 10
 
 
 class AutoPayload:
@@ -23,7 +23,12 @@ class AutoPayload:
         self.paused = False
         self.sent = False
         self.message = None
+        self.phase = "waiting_console"
         self.await_first_connection = await_first_connection
+
+    def progress(self, phase, message):
+        self.phase = phase
+        self.message = message
 
     def _attempt(self):
         if self.stop.is_set():
@@ -33,19 +38,23 @@ class AutoPayload:
                    ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
             return "paused", "Automatic loading requires a private LAN address."
         try:
-            matches = [device for device in discover() if device["host"] == self.host and device.get("available", True)]
+            matches = [device for device in discover([self.host]) if device["host"] == self.host and device.get("available", True)]
         except OSError:
+            self.phase = "waiting_console"
             return "waiting", "Waiting for the configured PS5."
         if len(matches) != 1:
+            self.phase = "waiting_console"
             return "waiting", "Waiting for the configured PS5."
         # Firmware is informational, not an allowlist. Opt-in includes
         # experimental testing on unverified firmware. No discovery result
         # for the configured PS5 means no transmission.
         if self.stop.is_set():
             return "waiting", None
+        self.progress("checking_loader", "PS5 found. Checking the ELF loader…")
         try:
-            result = deploy(self.host, self.path, automatic=True, stop=self.stop)
-        except LoaderNotReady:
+            result = deploy(self.host, self.path, automatic=True, stop=self.stop, progress=self.progress)
+        except LoaderNotReady as exc:
+            self.phase = "waiting_loader"
             return "waiting", "Waiting for the ELF loader."
         # Any error after entering deploy other than a confirmed pre-send
         # condition is ambiguous. Never automatically repeat that attempt.
@@ -58,16 +67,19 @@ class AutoPayload:
                 status, self.message = future.result()
                 self.paused = status == "paused"
                 self.sent = status == "sent"
+                if self.paused: self.phase = "paused"
+                if self.sent: self.phase = "verifying"
             except Exception:
                 log.exception("automatic payload loading stopped")
                 self.paused = True
+                self.phase = "paused"
                 self.message = "Automatic loading paused. Check the console before retrying."
             self.next_check = self.clock() + RETRY_SECONDS
 
     def tick(self, reachable):
         if self.await_first_connection:
             if not reachable:
-                self.message = "Connect successfully once to enable automatic loading."
+                self.progress("setup", "Connect successfully once to enable automatic loading.")
                 return
             self.await_first_connection = False
             self.message = None
@@ -78,10 +90,10 @@ class AutoPayload:
             if not self.paused:
                 self.sent = False
                 if self.pending is None:
-                    self.message = None
+                    self.progress("connected", None)
             return
         if self.stop.is_set() or self.paused or self.sent or self.pending is not None:
             return
         if self.clock() >= self.next_check:
-            self.message = "Checking PS5 and ELF loader…"
+            self.progress("searching", "Checking PS5 and ELF loader…")
             self.pending = self.submit(self._attempt)

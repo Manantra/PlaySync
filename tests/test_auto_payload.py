@@ -52,6 +52,18 @@ class AutoPayloadTests(unittest.TestCase):
             auto.tick(False)
             send.assert_called_once()
 
+    def test_reports_loader_wait_and_progress_without_claiming_connection(self):
+        def send(host, path, *, automatic, stop, progress):
+            progress("checking_loader", "checking")
+            self.assertEqual(self.auto.phase, "checking_loader")
+            raise LoaderNotReady("not ready")
+        with patch("auto_payload.discover", return_value=[{"host": HOST, "firmware": "11.40"}]), \
+             patch("auto_payload.deploy", side_effect=send):
+            self.advance()
+            self.assertEqual(self.auto.phase, "waiting_loader")
+            self.advance(True)
+            self.assertEqual(self.auto.phase, "connected")
+
     def test_waits_until_loader_then_does_not_repeat(self):
         with patch("auto_payload.discover", return_value=[{"host": HOST, "firmware": "11.40"}]), \
              patch("auto_payload.deploy", side_effect=[LoaderNotReady(), {"message": "started"}, {"message": "started"}]) as send:
@@ -59,13 +71,13 @@ class AutoPayloadTests(unittest.TestCase):
             send.assert_not_called()
             self.advance()
             self.assertEqual(send.call_count, 1)
-            self.now += 29
+            self.now += 9
             self.advance()
             self.assertEqual(send.call_count, 1)
             self.now += 1
             self.advance()
             self.assertEqual(send.call_count, 2)
-            self.now += 300
+            self.now += 100
             self.advance()
             self.assertEqual(send.call_count, 2)
             self.advance(True)
@@ -80,13 +92,13 @@ class AutoPayloadTests(unittest.TestCase):
         ]), patch("auto_payload.deploy", return_value={"message": "started"}) as send:
             self.advance()
             self.assertFalse(self.auto.paused)
-            self.now += 30
+            self.now += 10
             self.advance()
             send.assert_not_called()
-            self.now += 30
+            self.now += 10
             self.advance()
             self.assertFalse(self.auto.paused)
-            send.assert_called_once_with(HOST, "payload.elf", automatic=True, stop=self.stop)
+            send.assert_called_once_with(HOST, "payload.elf", automatic=True, stop=self.stop, progress=self.auto.progress)
 
     def test_no_firmware_allowlist(self):
         for version in ["4.03", "5.50", "7.61", "9.60", "11.40", "12.00", "14.10", "99.99", ""]:
@@ -112,7 +124,7 @@ class AutoPayloadTests(unittest.TestCase):
              self.assertLogs("auto_payload", level="ERROR"):
             self.advance()
             self.assertTrue(self.auto.paused)
-            self.now += 300
+            self.now += 100
             self.advance()
             self.advance(True)
             self.advance()

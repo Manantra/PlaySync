@@ -29,14 +29,14 @@ def saved_addresses(hosts):
 class SavedConsoleSession:
     """Select by priority when offline; never preempt a connected client."""
     def __init__(self, hosts, path, stop, application_id, discord_path,
-                 *, clock=time.monotonic, scan=discover, probe=fetch_state,
+                 *, clock=time.monotonic, scan=None, probe=fetch_state,
                  client_factory=PresenceClient, loader_factory=AutoPayload):
         self.hosts = saved_addresses(hosts)
         self.stop = stop
         self.application_id = application_id
         self.discord_path = discord_path
         self.clock = clock
-        self.scan = scan
+        self.scan = scan if scan is not None else lambda: discover(self.hosts)
         self.probe = probe
         self.client_factory = client_factory
         self.loaders = {host: loader_factory(host, path, stop) for host in self.hosts} if path else {}
@@ -45,6 +45,9 @@ class SavedConsoleSession:
         self.next_scan = 0
         self.message = "Waiting for a saved PS5."
         self.failures = 0
+        self.phase = "searching"
+        self.last_check = None
+        self.loading_enabled = bool(path)
 
     def _select(self):
         try:
@@ -80,12 +83,14 @@ class SavedConsoleSession:
             return
         if self.client is not None:
             self.client.step()
+            self.last_check = int(time.time())
             if self.client.console_reachable:
                 self.failures = 0
                 loader = self.loaders.get(self.host)
                 if loader is not None:
                     loader.tick(True)
                 self.message = None
+                self.phase = "connected"
                 return
             self.failures += 1
         loader = self.loaders.get(self.host)
@@ -95,27 +100,34 @@ class SavedConsoleSession:
             loader.collect()
             if loader.pending is not None:
                 self.message = loader.message
+                self.phase = getattr(loader, "phase", "loading")
                 return
         if self.clock() >= self.next_scan and (self.client is None or self.failures >= 2):
             selected = self._select()
+            self.last_check = int(time.time())
             self.next_scan = self.clock() + SCAN_SECONDS
             if selected != self.host:
                 self._switch(selected)
                 if self.client is not None:
                     self.client.step()
+                    self.last_check = int(time.time())
                     if self.client.console_reachable:
                         self.message = None
+                        self.phase = "connected"
                         return
                     self.failures = 1
         if self.client is None:
             self.message = "Waiting for a saved PS5."
+            self.phase = "waiting_console"
             return
         loader = self.loaders.get(self.host)
-        if loader is not None:
+        if loader is not None and self.loading_enabled:
             loader.tick(False)
             self.message = loader.message or "Waiting for the ELF loader."
+            self.phase = getattr(loader, "phase", "waiting_loader")
         else:
-            self.message = "Waiting for the configured PS5."
+            self.message = "PS5 found. PlaySync payload is not responding."
+            self.phase = "waiting_payload"
 
     def close(self):
         if self.client is not None:

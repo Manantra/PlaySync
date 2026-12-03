@@ -5,6 +5,7 @@ import json
 import logging
 import signal
 import threading
+import time
 
 from discord_ipc import APP_ID
 from main import PresenceClient, valid_ipv4, main as cli_main, PAYLOAD_PORT
@@ -47,6 +48,7 @@ def run():
     parser.add_argument("--auto-payload", metavar="BUNDLED_ELF")
     parser.add_argument("--await-first-connection", action="store_true")
     parser.add_argument("--saved-console", action="append", type=valid_ipv4, default=[])
+    parser.add_argument("--setup-console", action="store_true")
     args = parser.parse_args()
     if not args.application_id.isascii() or not args.application_id.isdecimal():
         parser.error("Application ID must be numeric")
@@ -56,10 +58,10 @@ def run():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
 
-    if args.saved_console:
+    if args.saved_console or args.setup_console:
         from saved_consoles import SavedConsoleSession
         try:
-            session = SavedConsoleSession(args.saved_console, args.auto_payload, stop,
+            session = SavedConsoleSession(args.saved_console or [args.host], args.auto_payload, stop,
                                           args.application_id, args.discord)
         except ValueError as exc:
             parser.error(str(exc))
@@ -72,7 +74,12 @@ def run():
                     "console": False, "discord": False, "titleID": None,
                     "title": None, "imageURL": None, "startedAt": None}
                 state["activeHost"] = session.host
-                state["autoPayloadNote"] = session.message
+                state["autoPayloadNote"] = ("Waiting for the configured PS5." if args.setup_console and session.host is None else session.message)
+                state["connectionPhase"] = session.phase
+                state["lastCheck"] = session.last_check
+                if args.setup_console and state["console"]:
+                    # One-time manual permission is not persistent Auto Connect.
+                    session.loading_enabled = False
                 print(json.dumps(state, ensure_ascii=True), flush=True)
                 stop.wait(args.interval)
         finally:
@@ -92,9 +99,12 @@ def run():
             if stop.is_set():
                 break
             state = snapshot(client)
+            state["connectionPhase"] = "connected" if state["console"] else "waiting_payload"
+            state["lastCheck"] = int(time.time())
             if auto_payload is not None:
                 auto_payload.tick(state["console"])
                 state["autoPayloadNote"] = auto_payload.message
+                state["connectionPhase"] = "connected" if state["console"] else auto_payload.phase
             print(json.dumps(state, ensure_ascii=True), flush=True)
             stop.wait(args.interval)
     finally:
